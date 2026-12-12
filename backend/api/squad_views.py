@@ -105,9 +105,9 @@ class SquadInitializeView(views.APIView):
                 )
 
         # Build callback URL for Squad redirect after payment
-        callback_url = request.data.get('callback_url') or ''
-        if not callback_url:
-            frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:3000')
+        frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:3000').rstrip('/')
+        callback_url = str(request.data.get('callback_url') or '')
+        if not (callback_url == frontend_url or callback_url.startswith(frontend_url + '/')):
             callback_url = f'{frontend_url}/dashboard/payment-callback'
 
         # Generate a unique transaction reference
@@ -225,6 +225,15 @@ class SquadCallbackView(views.APIView):
                 frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:3000')
                 return redirect(f'{frontend_url}/dashboard/payment-failed?error=order_not_found')
 
+        # A paid order is terminal: a replayed callback must never change it.
+        if order.status == 'paid':
+            frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:3000')
+            return redirect(
+                f'{frontend_url}/dashboard/payment-success?order_ref={order.order_reference}'
+                f'&transaction_ref={order.squad_transaction_reference}'
+                f'&type={order.order_type}'
+            )
+
         # Verify amount and currency match — use Decimal for exact comparison
         expected_amount = Decimal(str(order.amount))
         if tx_amount is not None:
@@ -294,8 +303,9 @@ class SquadCallbackView(views.APIView):
         else:
             with db_transaction.atomic():
                 order = PaymentOrder.objects.select_for_update().get(pk=order.pk)
-                order.status = 'failed'
-                order.save(update_fields=['status', 'updated_at'])
+                if order.status == 'pending':
+                    order.status = 'failed'
+                    order.save(update_fields=['status', 'updated_at'])
             frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:3000')
             return redirect(
                 f'{frontend_url}/dashboard/payment-failed?order_ref={order.order_reference}'
