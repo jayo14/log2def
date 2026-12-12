@@ -170,10 +170,8 @@ Each step lists the change, the files it touches, and how to verify it. Steps wi
 
 Decisions (2026-12-12): email via **Resend** (HTTPS API); Squad amounts are **integer kobo** (confirmed from Squad's docs; not yet exercised against a live sandbox call); job queue is an **external Redis worker** hosted outside Render's free tier; private files are served by **presigned S3 URLs**.
 
-Done on this branch: F-01, F-02, F-03 (partly: exports/guidelines no longer public), F-04, F-05, F-06, F-07, F-08 (callback regression only; webhook idempotency constraint still open), F-10, F-11, F-15, F-16, F-17, F-22, and presigned URLs for exports and report images.
+Done on this branch: F-01, F-02, F-03 (exports and guidelines no longer public; uuid-named images remain fetchable), F-04, F-05, F-06, F-07, F-08, F-09, F-10, F-11, F-12, F-13, F-14 (RQ worker, see `docs/WORKER.md`), F-15, F-16, F-17, F-18, F-22, F-24 (counter and error text), F-26, F-28, F-30 (hard-coded bucket/credential defaults), F-35 (MD5 flags), F-38, presigned URLs for exports and images, HTTPS redirect/HSTS defaults, frontend security headers, non-root container, CI workflow (`.github/workflows/ci.yml`), and the three previously failing tests.
 
-Also done: F-13 (long-poll hold capped at 8s, export status no longer blocks) and F-14 (RQ worker on external Redis, durable `ExportJob` state, recovery of stuck jobs; see `docs/WORKER.md`).
-
-Still open: F-09 token lifetimes and refresh flow, F-12 upload limits, F-08 webhook unique constraint, F-18 to F-21, F-23 onward, and the three failing tests.
+Still open: F-19 (guideline S3 key now namespaced and validated; swallowed upload errors remain elsewhere), F-20 (per-account login lockout, registration enumeration), F-21 (done via Django's token generator), F-23 (single entitlement helper), F-25 (file cleanup on delete), F-27 (pinned requirements/lock file), F-29 (compose `version:` key), F-31 (keep-alive workflow), F-32 (splitting the god files), F-33 to F-34 (dead `api/tests.py`, duplicate slash routes), F-36 (`plans/` belongs to another project), F-37, and a Content-Security-Policy.
 
 **Rotate immediately:** the Neon storage access key and secret that were committed in `migrate_storage_assets.py` (F-38). Also rotate the Gemini, S3, Squad and Telegram credentials once these changes are deployed.
