@@ -109,10 +109,10 @@ def model_from_sections(report, spec: dict[str, Any]) -> ReportDocument:
         if source_type not in {"FIXED_BOILERPLATE", "LOGBOOK", "INFERRED", "STUDENT_PROVIDED", "GENERATED_FROM_MODEL"}:
             source_type = section_source(item.section_key, item.chapter_number)
         nodes = extractor.nodes
-        def set_provenance(node):
-            node.provenance = {"source_type": source_type, "source_ids": item.source_links or []}
+        def set_provenance(node, source_type=source_type, source_ids=tuple(item.source_links or [])):
+            node.provenance = {"source_type": source_type, "source_ids": list(source_ids)}
             for child in node.children:
-                set_provenance(child)
+                set_provenance(child, source_type, source_ids)
         for node in nodes:
             set_provenance(node)
         sections.append(DocumentSection(

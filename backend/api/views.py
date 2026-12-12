@@ -31,6 +31,11 @@ from drf_spectacular.utils import extend_schema, extend_schema_view, OpenApiPara
 
 logger = logging.getLogger(__name__)
 
+
+def _md5(data):
+    """Non-cryptographic fingerprint (ETag / change detection only)."""
+    return hashlib.md5(data, usedforsecurity=False)
+
 from .models import (
     ReportProject, ReportTemplate, SourceDocument, 
     ExtractedPage, LogbookEntry, Report, ReportSection, ReportVersion,
@@ -1004,7 +1009,7 @@ class InstitutionLogoView(views.APIView):
             raise Http404("Logo asset not found on disk.")
         
         stat_result = abs_path.stat()
-        etag = f'"{hashlib.md5(f"{stat_result.st_mtime}-{stat_result.st_size}".encode()).hexdigest()}"'
+        etag = f'"{_md5(f"{stat_result.st_mtime}-{stat_result.st_size}".encode()).hexdigest()}"'
         if request.headers.get('If-None-Match') == etag:
             from django.http import HttpResponseNotModified
             resp = HttpResponseNotModified()
@@ -1180,7 +1185,7 @@ class ProjectLongPollView(views.APIView):
             report_sections = project.report.sections.count() if has_report else 0
 
             raw_sig = f"{docs_total}:{docs_processed}:{docs_errors}:{entries_count}:{verified_count}:{report_version}:{report_sections}"
-            state_hash = hashlib.md5(raw_sig.encode('utf-8')).hexdigest()[:12]
+            state_hash = _md5(raw_sig.encode('utf-8')).hexdigest()[:12]
 
             return {
                 "state_hash": state_hash,
