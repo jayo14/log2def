@@ -320,14 +320,16 @@ else:
     ]
 
 # Security Hardening & Headers
-SECURE_BROWSER_XSS_FILTER = True
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = 'DENY'
 
 if not DEBUG:
     CSRF_COOKIE_SECURE = True
     SESSION_COOKIE_SECURE = True
-    SECURE_SSL_REDIRECT = os.getenv('DJANGO_SECURE_SSL_REDIRECT', 'False').lower() in ('true', '1')
+    SECURE_SSL_REDIRECT = os.getenv('DJANGO_SECURE_SSL_REDIRECT', 'True').lower() in ('true', '1')
+    # Start low; raise (and add INCLUDE_SUBDOMAINS/PRELOAD) once HTTPS is confirmed everywhere.
+    SECURE_HSTS_SECONDS = int(os.getenv('DJANGO_HSTS_SECONDS', '3600'))
+    SECURE_REFERRER_POLICY = 'same-origin'
 
 # Object Storage (S3-compatible: Rumpty Cloud / Neon / AWS) Configuration
 AWS_ENDPOINT_URL_S3 = os.getenv('AWS_ENDPOINT_URL_S3', '').strip()

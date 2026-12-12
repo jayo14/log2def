@@ -32,3 +32,12 @@ def test_production_does_not_add_wildcard_hosts():
     assert "'api.example.com'" in res.stdout
     assert 'vercel' not in res.stdout and 'onrender' not in res.stdout and 'testserver' not in res.stdout
     assert 'CompressedManifestStaticFilesStorage' in res.stdout
+
+
+def test_production_enables_https_hardening():
+    code = ("import core.settings as s; print(s.SECURE_SSL_REDIRECT, s.SECURE_HSTS_SECONDS, "
+            "s.SESSION_COOKIE_SECURE, s.CSRF_COOKIE_SECURE)")
+    base = {k: v for k, v in os.environ.items() if not k.startswith(('DJANGO_', 'DATABASE_URL'))}
+    base.update(DB_ENGINE='sqlite', DJANGO_DEBUG='False', DJANGO_SECRET_KEY='y' * 60, DJANGO_ALLOWED_HOSTS='a.example.com')
+    res = subprocess.run([sys.executable, '-c', code], cwd=BACKEND, env=base, capture_output=True, text=True)
+    assert res.stdout.split() == ['True', '3600', 'True', 'True'], res.stderr
