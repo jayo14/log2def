@@ -136,7 +136,12 @@ const jsonLdData = {
       "@id": `${appUrl}/#organization`,
       name: "Log2Def",
       url: appUrl,
-      logo: `${appUrl}/logo.svg`,
+      logo: {
+        "@type": "ImageObject",
+        url: `${appUrl}/icons/icon-512.png`,
+        width: 512,
+        height: 512,
+      },
     },
     {
       "@type": "FAQPage",
