@@ -37,6 +37,7 @@ from .models import (
 )
 from django.core.signing import TimestampSigner, BadSignature, SignatureExpired
 from .guided_intake import intake_answer_complete
+from .enums import UserTier
 from .serializers import (
     UserRegistrationSerializer, UserSerializer,
     ReportProjectSerializer, ReportProjectDetailSerializer,

@@ -1,4 +1,5 @@
 import os
+import io
 import re
 import logging
 from html import escape
@@ -21,6 +22,7 @@ from django.utils import timezone
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .models import Report, ReportSection
+    from .page_controller import CondenseResult
 else:
     Report = object
     ReportSection = object
