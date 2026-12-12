@@ -106,18 +106,19 @@ def upload_object(key: str, body, content_type: str = None) -> bool:
         logger.error(f"Error uploading object {key} to {bucket}: {e}")
         return False
 
-def get_presigned_url(key: str, expires_in: int = 3600) -> str:
+def get_presigned_url(key: str, expires_in: int = 3600, allow_public_fallback: bool = True) -> str | None:
     """
-    Generates a presigned URL to view/download an object from the S3 bucket.
-    Falls back to public asset URL if presigning is unavailable.
+    Generates a time-limited presigned URL to view/download an object from the S3 bucket.
+    With allow_public_fallback (default, kept for legacy callers) it falls back to the
+    public asset URL if presigning is unavailable; private content must pass False.
     """
-    public_url_base = _get_setting('S3_PUBLIC_URL', '')
+    public_url_base = _get_setting('S3_PUBLIC_URL', '') if allow_public_fallback else ''
     s3 = get_s3_client()
     if not s3:
         if public_url_base:
             return f"{public_url_base.rstrip('/')}/{key.lstrip('/')}"
         return None
-        
+
     bucket = get_bucket_name()
     try:
         return s3.generate_presigned_url(
@@ -130,6 +131,10 @@ def get_presigned_url(key: str, expires_in: int = 3600) -> str:
         if public_url_base:
             return f"{public_url_base.rstrip('/')}/{key.lstrip('/')}"
         return None
+
+def get_private_url(key: str, expires_in: int = 900) -> str | None:
+    """Short-lived presigned URL for user-private objects (exports, uploads). Never a public URL."""
+    return get_presigned_url(key, expires_in=expires_in, allow_public_fallback=False)
 
 def download_object(key: str) -> bytes | None:
     """

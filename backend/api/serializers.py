@@ -170,9 +170,9 @@ class ReportImageSerializer(serializers.ModelSerializer):
     def get_processed_url(self, obj):
         if not obj.processed_file:
             return None
-        from .storage import get_public_url
+        from .storage import get_private_url
         try:
-            url = get_public_url(obj.processed_file.name)
+            url = get_private_url(obj.processed_file.name)
             if url:
                 return url
         except Exception:
@@ -289,11 +289,11 @@ class ReportProjectSerializer(serializers.ModelSerializer):
         if not (getattr(obj, 'is_pro', False) or self.get_is_paid(obj)):
             return None
         if hasattr(obj, 'report') and obj.report.docx_file:
-            from .storage import get_public_url
+            from .storage import get_private_url
             try:
-                return get_public_url(obj.report.docx_file.name)
+                return get_private_url(obj.report.docx_file.name)
             except Exception:
-                return obj.report.docx_file.url if hasattr(obj.report.docx_file, 'url') else None
+                return None
         return None
 
     @extend_schema_field(serializers.CharField(allow_null=True))
@@ -301,11 +301,11 @@ class ReportProjectSerializer(serializers.ModelSerializer):
         if not (getattr(obj, 'is_pro', False) or self.get_is_paid(obj)):
             return None
         if hasattr(obj, 'report') and obj.report.pdf_file:
-            from .storage import get_public_url
+            from .storage import get_private_url
             try:
-                return get_public_url(obj.report.pdf_file.name)
+                return get_private_url(obj.report.pdf_file.name)
             except Exception:
-                return obj.report.pdf_file.url if hasattr(obj.report.pdf_file, 'url') else None
+                return None
         return None
 
 
