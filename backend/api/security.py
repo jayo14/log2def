@@ -2,6 +2,7 @@ import os
 import re
 import uuid
 import zipfile
+from html import escape
 from html.parser import HTMLParser
 from django.core.exceptions import ValidationError
 from django.utils.text import get_valid_filename
@@ -108,8 +109,9 @@ def validate_file_content(file_obj) -> str:
 
 class HTMLSanitizer(HTMLParser):
     """
-    Strict HTML sanitizer that strips scripts, iframes, styles, objects,
-    and event handlers to prevent stored XSS attacks.
+    Allowlist HTML sanitizer. Text and attribute values are always escaped,
+    disallowed tags are dropped (their text is kept, escaped), and the content
+    of script/style/iframe-like elements is discarded entirely.
     """
     ALLOWED_TAGS = {
         'p', 'div', 'span', 'br', 'hr',
@@ -118,38 +120,82 @@ class HTMLSanitizer(HTMLParser):
         'ul', 'ol', 'li', 'blockquote',
         'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td'
     }
-
+    VOID_TAGS = {'br', 'hr'}
+    DROP_CONTENT_TAGS = {'script', 'style', 'iframe', 'object', 'embed', 'noscript', 'template'}
     ALLOWED_ATTRS = {'style', 'class', 'colspan', 'rowspan'}
+    ALLOWED_STYLE_PROPS = {
+        'text-align', 'font-weight', 'font-style', 'text-decoration',
+        'margin-left', 'padding-left', 'list-style-type',
+    }
+    _SAFE_STYLE_VALUE = re.compile(r'^[a-zA-Z0-9\s.%#,-]+$')
+    _SAFE_CLASS = re.compile(r'^[\w\s-]*$')
 
     def __init__(self):
-        super().__init__()
+        super().__init__(convert_charrefs=True)
         self.result = []
+        self._skip_depth = 0
+        self._open = []
+
+    @classmethod
+    def _clean_style(cls, value):
+        kept = []
+        for decl in (value or '').split(';'):
+            if ':' not in decl:
+                continue
+            prop, val = (p.strip() for p in decl.split(':', 1))
+            if prop.lower() in cls.ALLOWED_STYLE_PROPS and cls._SAFE_STYLE_VALUE.match(val):
+                kept.append(f'{prop.lower()}: {val}')
+        return '; '.join(kept)
 
     def handle_starttag(self, tag, attrs):
-        if tag.lower() in self.ALLOWED_TAGS:
-            clean_attrs = []
-            for attr_name, attr_val in attrs:
-                attr_lower = attr_name.lower()
-                # Block event handlers (onclick, onload, etc.)
-                if attr_lower.startswith('on'):
-                    continue
-                # Block javascript: pseudo-protocols
-                if 'javascript:' in str(attr_val).lower():
-                    continue
-                if attr_lower in self.ALLOWED_ATTRS:
-                    clean_attrs.append(f'{attr_name}="{attr_val}"')
-            
-            attrs_str = f" {' '.join(clean_attrs)}" if clean_attrs else ""
-            self.result.append(f"<{tag}{attrs_str}>")
+        tag = tag.lower()
+        if tag in self.DROP_CONTENT_TAGS:
+            self._skip_depth += 1
+            return
+        if self._skip_depth or tag not in self.ALLOWED_TAGS:
+            return
+        clean_attrs = []
+        for name, val in attrs:
+            name = (name or '').lower()
+            val = val or ''
+            if name not in self.ALLOWED_ATTRS:
+                continue
+            if name == 'style':
+                val = self._clean_style(val)
+            elif name == 'class' and not self._SAFE_CLASS.match(val):
+                continue
+            elif name in ('colspan', 'rowspan') and not val.isdigit():
+                continue
+            if val:
+                clean_attrs.append(f'{name}="{escape(val, quote=True)}"')
+        attrs_str = f" {' '.join(clean_attrs)}" if clean_attrs else ""
+        self.result.append(f"<{tag}{attrs_str}>")
+        if tag not in self.VOID_TAGS:
+            self._open.append(tag)
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
 
     def handle_endtag(self, tag):
-        if tag.lower() in self.ALLOWED_TAGS:
-            self.result.append(f"</{tag}>")
+        tag = tag.lower()
+        if tag in self.DROP_CONTENT_TAGS:
+            self._skip_depth = max(0, self._skip_depth - 1)
+            return
+        if self._skip_depth or tag in self.VOID_TAGS or tag not in self._open:
+            return
+        while self._open:
+            top = self._open.pop()
+            self.result.append(f"</{top}>")
+            if top == tag:
+                break
 
     def handle_data(self, data):
-        self.result.append(data)
+        if not self._skip_depth:
+            self.result.append(escape(data, quote=False))
 
     def get_clean_html(self) -> str:
+        while self._open:
+            self.result.append(f"</{self._open.pop()}>")
         return ''.join(self.result)
 
 
