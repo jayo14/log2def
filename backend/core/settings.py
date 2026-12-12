@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 from datetime import timedelta
 from dotenv import load_dotenv
+from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project: BASE_DIR is backend directory
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -10,34 +11,29 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / '.env')
 load_dotenv(BASE_DIR.parent / '.env')
 
-import secrets
+DEBUG = os.getenv('DJANGO_DEBUG', 'True').lower() in ('true', '1', 'yes')
 
-SECRET_KEY = os.getenv('DJANGO_SECRET_KEY')
+SECRET_KEY = os.getenv('DJANGO_SECRET_KEY', '').strip()
 if not SECRET_KEY:
-    if os.getenv('DJANGO_DEBUG', 'True').lower() in ('true', '1', 'yes'):
+    if DEBUG:
         SECRET_KEY = 'django-insecure-dev-only-local-secret-key-replace-in-env'
     else:
-        SECRET_KEY = secrets.token_urlsafe(50)
-
-DEBUG = os.getenv('DJANGO_DEBUG', 'True').lower() in ('true', '1', 'yes')
+        raise ImproperlyConfigured('DJANGO_SECRET_KEY must be set when DJANGO_DEBUG is false.')
+elif not DEBUG and 'insecure' in SECRET_KEY:
+    raise ImproperlyConfigured('DJANGO_SECRET_KEY looks like a development placeholder; set a real secret.')
 
 raw_allowed_hosts = os.getenv(
     'DJANGO_ALLOWED_HOSTS',
-    '*' if DEBUG else 'localhost,127.0.0.1,0.0.0.0,log2def.vercel.app,.vercel.app,.onrender.com,.railway.app,.fly.dev'
+    '*' if DEBUG else 'localhost,127.0.0.1'
 ).strip()
 
-if raw_allowed_hosts == '*':
+if raw_allowed_hosts == '*' and DEBUG:
     ALLOWED_HOSTS = ['*']
 else:
-    parsed_hosts = [h.strip() for h in raw_allowed_hosts.split(',') if h.strip()]
+    ALLOWED_HOSTS = [h.strip() for h in raw_allowed_hosts.split(',') if h.strip() and h.strip() != '*']
     render_host = os.getenv('RENDER_EXTERNAL_HOSTNAME')
-    if render_host and render_host not in parsed_hosts:
-        parsed_hosts.append(render_host)
-    # Ensure critical production domains are always permitted even if envvar was incomplete
-    for default_domain in ['.vercel.app', 'log2def.vercel.app', '.onrender.com', 'localhost', '127.0.0.1', '0.0.0.0', 'testserver']:
-        if default_domain not in parsed_hosts:
-            parsed_hosts.append(default_domain)
-    ALLOWED_HOSTS = parsed_hosts
+    if render_host and render_host not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(render_host)
 
 
 INSTALLED_APPS = [
@@ -188,7 +184,10 @@ USE_TZ = True
 
 STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
-STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
+STORAGES = {
+    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage'},
+}
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
@@ -294,8 +293,8 @@ MAX_UPLOAD_SIZE_BYTES = 15 * 1024 * 1024
 
 # Reverse Proxy & Cloud Deployment Headers (Render, Railway, Fly, Heroku, AWS)
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
-USE_X_FORWARDED_HOST = True
-USE_X_FORWARDED_PORT = True
+USE_X_FORWARDED_HOST = os.getenv('USE_X_FORWARDED_HOST', 'False').lower() in ('true', '1', 'yes')
+USE_X_FORWARDED_PORT = USE_X_FORWARDED_HOST
 
 CSRF_TRUSTED_ORIGINS_RAW = os.getenv('CSRF_TRUSTED_ORIGINS', '')
 if CSRF_TRUSTED_ORIGINS_RAW:
@@ -322,8 +321,6 @@ if not DEBUG:
     CSRF_COOKIE_SECURE = True
     SESSION_COOKIE_SECURE = True
     SECURE_SSL_REDIRECT = os.getenv('DJANGO_SECURE_SSL_REDIRECT', 'False').lower() in ('true', '1')
-    if 'insecure' in SECRET_KEY:
-        SECRET_KEY = secrets.token_urlsafe(50)
 
 # Object Storage (S3-compatible: Rumpty Cloud / Neon / AWS) Configuration
 AWS_ENDPOINT_URL_S3 = os.getenv('AWS_ENDPOINT_URL_S3', '').strip()
