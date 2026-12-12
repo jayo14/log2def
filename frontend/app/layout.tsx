@@ -82,9 +82,9 @@ export const metadata: Metadata = {
     type: "website",
     images: [
       {
-        url: "/icons/icon-512.png",
-        width: 512,
-        height: 512,
+        url: "/og-image.png",
+        width: 1200,
+        height: 630,
         alt: "Log2Def Logo — SIWES Technical Report Platform",
       },
     ],
@@ -94,7 +94,7 @@ export const metadata: Metadata = {
     title: "Log2Def — SIWES Logbook to Defence Technical Report Generator",
     description:
       "Transform handwritten SIWES logbooks into academic reports and practice your oral defence.",
-    images: ["/icons/icon-512.png"],
+    images: ["/og-image.png"],
     creator: "@log2def",
   },
   icons: {
@@ -120,11 +120,6 @@ const jsonLdData = {
       operatingSystem: "Web, Android, iOS, Windows, macOS, Linux",
       description:
         "AI-powered academic platform converting SIWES industrial training logbook photos into formatted technical reports conforming to institutional guidelines and preparing students for oral defense.",
-      offers: {
-        "@type": "Offer",
-        price: "0",
-        priceCurrency: "NGN",
-      },
       featureList: [
         "Multi-photo logbook OCR extraction",
         "Automated institutional SIWES 5-chapter generation",
@@ -142,7 +137,6 @@ const jsonLdData = {
       name: "Log2Def",
       url: appUrl,
       logo: `${appUrl}/logo.svg`,
-      sameAs: [],
     },
     {
       "@type": "FAQPage",
@@ -209,12 +203,15 @@ export default function RootLayout({
         />
       </head>
       <body className="min-h-full flex flex-col bg-[#FAF9F5] text-[#191919] selection:bg-emerald-100 selection:text-emerald-900">
+        <a href="#main-content" className="skip-link">
+          Skip to main content
+        </a>
         <AuthProvider>
           <Suspense fallback={null}>
             <PWAManager />
             <Navbar />
           </Suspense>
-          <main className="flex-1 flex flex-col">{children}</main>
+          <main id="main-content" tabIndex={-1} className="flex-1 flex flex-col outline-none">{children}</main>
           <GlobalToast />
           <OfflineOverlay />
           <ServerWarmupIndicator />
