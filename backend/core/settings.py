@@ -334,7 +334,7 @@ AWS_ENDPOINT_URL_S3 = os.getenv('AWS_ENDPOINT_URL_S3', '').strip()
 AWS_ACCESS_KEY_ID = os.getenv('AWS_ACCESS_KEY_ID', '').strip()
 AWS_SECRET_ACCESS_KEY = os.getenv('AWS_SECRET_ACCESS_KEY', '').strip()
 AWS_REGION = os.getenv('AWS_REGION', 'olas-closet').strip()
-S3_BUCKET = os.getenv('S3_BUCKET', 'assets-mika-01a0f86f-84afac').strip()
+S3_BUCKET = os.getenv('S3_BUCKET', '').strip()
 S3_PUBLIC_URL = os.getenv('S3_PUBLIC_URL', '').strip()
 
 # --- Squad Payment Gateway Configuration ---

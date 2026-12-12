@@ -59,7 +59,7 @@ def get_s3_client():
     )
 
 def get_bucket_name():
-    return _get_setting('S3_BUCKET', 'assets-mika-01a0f86f-84afac')
+    return _get_setting('S3_BUCKET', '')
 
 def get_public_url(key: str) -> str:
     """
