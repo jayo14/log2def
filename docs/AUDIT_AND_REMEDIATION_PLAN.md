@@ -175,3 +175,20 @@ Done on this branch: F-01, F-02, F-03 (exports and guidelines no longer public; 
 Still open: F-19 (guideline S3 key now namespaced and validated; swallowed upload errors remain elsewhere), F-20 (per-account login lockout, registration enumeration), F-21 (done via Django's token generator), F-23 (single entitlement helper), F-25 (file cleanup on delete), F-27 (pinned requirements/lock file), F-29 (compose `version:` key), F-31 (keep-alive workflow), F-32 (splitting the god files), F-33 to F-34 (dead `api/tests.py`, duplicate slash routes), F-36 (`plans/` belongs to another project), F-37, and a Content-Security-Policy.
 
 **Rotate immediately:** the Neon storage access key and secret that were committed in `migrate_storage_assets.py` (F-38). Also rotate the Gemini, S3, Squad and Telegram credentials once these changes are deployed.
+
+## Phase 5: document quality, UX and SEO
+
+Findings and status:
+
+| ID | Finding | Status |
+|----|---------|--------|
+| D-01 | TOC was hard coded: fixed entries and invented page numbers, unrelated to the real document | Fixed: built from real sections, page numbers measured from the rendered PDF |
+| D-02 | Footer page number never rendered (`w:fldSimple` nested in a run is invalid OOXML) | Fixed |
+| D-03 | Heading styles unused in v1 and blue by default (TOC and navigation pane could not work) | Fixed: Heading 1-3, black Times New Roman, keep-with-next |
+| D-04 | Tables had faint borders, no repeating header row, rows could split across pages | Fixed |
+| D-05 | Front-matter sections had no visible heading in v1 | Fixed |
+| P-01 | Render-blocking Google Fonts links plus CSS `@import`, two unused Geist fonts | Fixed: self-hosted via next/font |
+| S-01 | OG image was a 512px square; JSON-LD claimed a free offer; duplicate robots sources | Fixed |
+| A-01 | No skip link, reduced motion only on some pages | Fixed |
+
+Still open: the 9.8k-line client `dashboard/page.tsx` should be split and lazy loaded; `public/logo.png` and `logo-full.png` (1.1 MB each) look unused; content pages (guides) for SEO; Next.js 16.4.2 reports a security advisory, so an upgrade is worth scheduling.
