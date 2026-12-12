@@ -20,7 +20,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from .security import (
-    validate_file_content, sanitize_html,
+    validate_file_content, sanitize_html, is_within_media_root,
     AuthRateThrottle, HeavyGenerationRateThrottle, UploadRateThrottle
 )
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -691,8 +691,7 @@ class DocumentDownloadView(views.APIView):
             raise Http404("Document file does not exist on disk.")
 
         resolved_path = os.path.realpath(doc.file.path)
-        media_root = os.path.realpath(settings.MEDIA_ROOT)
-        if not resolved_path.startswith(media_root):
+        if not is_within_media_root(resolved_path):
             raise Http404("Access denied: Invalid file path.")
 
         return FileResponse(open(resolved_path, 'rb'), as_attachment=True, filename=doc.original_filename)
@@ -1999,8 +1998,7 @@ class ExportDownloadView(views.APIView):
             raise Http404(f"Exported file {expected_filename} not found.")
 
         resolved_path = os.path.realpath(str(file_path))
-        media_root = os.path.realpath(settings.MEDIA_ROOT)
-        if not resolved_path.startswith(media_root):
+        if not is_within_media_root(resolved_path):
             raise Http404("Access denied: Invalid export path.")
 
         content_type = 'application/pdf' if fmt == 'pdf' else 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
@@ -2054,8 +2052,7 @@ class ExportDocxView(views.APIView):
             raise Http404("Document could not be generated.")
 
         resolved_path = os.path.realpath(docx_path)
-        media_root = os.path.realpath(settings.MEDIA_ROOT)
-        if not resolved_path.startswith(media_root):
+        if not is_within_media_root(resolved_path):
             raise Http404("Access denied: Invalid export path.")
 
         filename = os.path.basename(resolved_path)
@@ -2110,8 +2107,7 @@ class ExportPdfView(views.APIView):
                 return Response({"error": f"PDF export failed: {str(e)}"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         resolved_path = os.path.realpath(pdf_path)
-        media_root = os.path.realpath(settings.MEDIA_ROOT)
-        if not resolved_path.startswith(media_root):
+        if not is_within_media_root(resolved_path):
             raise Http404("Access denied: Invalid export path.")
 
         filename = os.path.basename(resolved_path)

@@ -13,6 +13,7 @@ from .feature_flags import is_feature_enabled, require_feature_flag
 from .models import ReportProject, PaymentOrder, SquadWebhookEvent, Report
 from .serializers import PaymentOrderSerializer
 from .enums import UserTier
+from .security import is_within_media_root
 from .squad_service import SquadError, initiate_transaction, verify_transaction, verify_webhook_signature
 from .telegram_service import send_payment_notification
 from .report_generator import generate_full_report
@@ -618,8 +619,7 @@ class SecureDigitalDownloadView(views.APIView):
                                 status=status.HTTP_404_NOT_FOUND)
 
             resolved_path = os.path.realpath(target_path)
-            media_root = os.path.realpath(settings.MEDIA_ROOT)
-            if not resolved_path.startswith(media_root):
+            if not is_within_media_root(resolved_path):
                 return Response({'error': 'Access denied.'}, status=status.HTTP_403_FORBIDDEN)
 
             filename = os.path.basename(resolved_path)

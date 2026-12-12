@@ -21,6 +21,16 @@ MAGIC_SIGNATURES = {
 MAX_FILE_SIZE_BYTES = 1024 * 1024 * 1024  # 1 GB (supports 500MB+ high-resolution logbooks and scans)
 
 
+def is_within_media_root(path) -> bool:
+    """True only if `path` resolves to a location inside MEDIA_ROOT (not a sibling with a shared prefix)."""
+    from pathlib import Path
+    from django.conf import settings
+    try:
+        return Path(os.path.realpath(str(path))).is_relative_to(Path(os.path.realpath(str(settings.MEDIA_ROOT))))
+    except (OSError, ValueError):
+        return False
+
+
 def get_safe_upload_filename(original_filename: str) -> str:
     """
     Generates a cryptographically randomized, sanitized filename
