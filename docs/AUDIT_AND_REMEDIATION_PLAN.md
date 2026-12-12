@@ -164,10 +164,12 @@ Each step lists the change, the files it touches, and how to verify it. Steps wi
 
 **Definition of done for each item:** a regression test that fails before the fix, `ruff`/`bandit`/`pip-audit` clean for the touched area, and the item's ID in the commit message.
 
-## 4. Decisions I need from you
+## 4. Decisions and progress
 
-1. **Squad amount units (F-07):** is it OK to confirm against a sandbox transaction before I change the comparison?
-2. **Email provider (F-01):** which transactional provider (SMTP, Resend, SendGrid, etc.) should password reset use? Phase 0 step 1 is blocked on this.
-3. **Job queue (F-14):** is adding Redis acceptable on the current Render plan, or should the queue be Postgres-backed?
-4. **Public media (F-03):** do you want exports served only through the API, or via presigned S3 URLs?
-5. **Rotation:** please rotate the Gemini, S3, Squad and Telegram credentials once Phase 0 is deployed. I could not check whether they were ever exposed through F-03 or F-05.
+Decisions (2026-12-12): email via **Resend** (HTTPS API); Squad amounts are **integer kobo** (confirmed from Squad's docs; not yet exercised against a live sandbox call); job queue is an **external Redis worker** hosted outside Render's free tier; private files are served by **presigned S3 URLs**.
+
+Done on this branch: F-01, F-02, F-03 (partly: exports/guidelines no longer public), F-04, F-05, F-06, F-07, F-08 (callback regression only; webhook idempotency constraint still open), F-10, F-11, F-15, F-16, F-17, F-22, and presigned URLs for exports and report images.
+
+Still open: F-09 token lifetimes and refresh flow, F-12 upload limits, F-13/F-14 Redis worker and DB-backed export jobs, F-08 webhook unique constraint, F-18 to F-21, F-23 onward, and the three failing tests.
+
+Rotate the Gemini, S3, Squad and Telegram credentials once these changes are deployed.
