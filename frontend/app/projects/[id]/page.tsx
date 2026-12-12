@@ -37,7 +37,7 @@ function ProjectRedirectContent() {
       />
       <p
         style={{
-          fontFamily: "'Manrope', system-ui, sans-serif",
+          fontFamily: "var(--font-manrope), 'Manrope', system-ui, sans-serif",
           fontSize: '14px',
           color: '#5f6761',
           fontWeight: 600,
@@ -62,7 +62,7 @@ export default function ProjectRedirect() {
       <Suspense
         fallback={
           <div style={{ textAlign: 'center' }}>
-            <p style={{ fontFamily: "'Manrope', system-ui, sans-serif", fontSize: '14px', color: '#5f6761' }}>
+            <p style={{ fontFamily: "var(--font-manrope), 'Manrope', system-ui, sans-serif", fontSize: '14px', color: '#5f6761' }}>
               Loading...
             </p>
           </div>
