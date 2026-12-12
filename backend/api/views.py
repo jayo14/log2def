@@ -1130,6 +1130,10 @@ class ReportGenerateView(views.APIView):
             )
 
 
+# Each held poll occupies a web thread, so keep the hold short and let clients re-poll.
+LONG_POLL_MAX_SECONDS = 8
+
+
 class ProjectLongPollView(views.APIView):
     permission_classes = (IsAuthenticated,)
 
@@ -1145,7 +1149,7 @@ class ProjectLongPollView(views.APIView):
         timeout = 0
         if raw_timeout:
             try:
-                timeout = max(0, min(int(raw_timeout), 25))
+                timeout = max(0, min(int(raw_timeout), LONG_POLL_MAX_SECONDS))
             except (ValueError, TypeError):
                 timeout = 0
 
@@ -1202,7 +1206,7 @@ class ProjectLongPollView(views.APIView):
                     "has_changes": False,
                     **snapshot
                 })
-            time.sleep(0.5)
+            time.sleep(1.0)
             project.refresh_from_db()
 
 
