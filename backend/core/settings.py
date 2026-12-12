@@ -259,12 +259,20 @@ SIMPLE_JWT = {
 }
 
 # CORS Configuration
-CORS_ALLOW_ALL_ORIGINS = True
-CORS_ALLOW_CREDENTIALS = True
+# Auth uses a Bearer header (no cookies), so credentialed CORS is not needed.
+def _env_list(name):
+    return [v.strip() for v in os.getenv(name, '').split(',') if v.strip()]
+
+
+CORS_ALLOW_ALL_ORIGINS = os.getenv('CORS_ALLOW_ALL_ORIGINS', 'False').lower() in ('true', '1', 'yes')
+CORS_ALLOW_CREDENTIALS = False
+CORS_ALLOWED_ORIGINS = _env_list('CORS_ALLOWED_ORIGINS') or [
+    os.getenv('FRONTEND_URL', 'http://localhost:3000').strip().rstrip('/'),
+]
 CORS_ALLOWED_ORIGIN_REGEXES = [
     r"^http://localhost:\d+$",
     r"^http://127\.0\.0\.1:\d+$",
-]
+] if DEBUG else []
 
 # AI Provider Configuration
 AI_PROVIDER = os.getenv('AI_PROVIDER', 'gemini')
