@@ -351,20 +351,23 @@ class SquadWebhookView(views.APIView):
         tx_amount = body.get('amount')
         tx_currency = body.get('currency', 'NGN')
 
-        # Idempotency: check if already processed
+        # Idempotency: an event that finished successfully is never processed twice, but one
+        # that was recorded and then crashed mid-way must be retried when Squad redelivers.
         event_id = payload.get('TransactionRef') or tx_ref or ''
-        if SquadWebhookEvent.objects.filter(event_id=event_id).exists():
+        if not event_id:
+            return Response({'error': 'Missing transaction reference'}, status=status.HTTP_400_BAD_REQUEST)
+        webhook_event, created = SquadWebhookEvent.objects.get_or_create(
+            event_id=event_id,
+            defaults={
+                'transaction_reference': tx_ref,
+                'event_type': event_type,
+                'payload': payload,
+                'success': False,
+            },
+        )
+        if not created and webhook_event.success:
             logger.info('Duplicate webhook event ignored: %s', event_id)
             return Response({'status': 'duplicate'}, status=status.HTTP_200_OK)
-
-        # Record the webhook event
-        webhook_event = SquadWebhookEvent.objects.create(
-            event_id=event_id,
-            transaction_reference=tx_ref,
-            event_type=event_type,
-            payload=payload,
-            success=False,
-        )
 
         # Find the internal order
         try:
@@ -394,7 +397,6 @@ class SquadWebhookView(views.APIView):
 
         if tx_currency != order.currency:
             webhook_event.error_message = f'Currency mismatch: expected {order.currency}, got {tx_currency}'
-            webhook_event.success = True
             webhook_event.save()
             if order.status != 'paid':
                 order.status = 'review_required'

@@ -83,3 +83,44 @@ def test_webhook_kobo_amount_accepted_with_valid_signature():
     assert resp.status_code == 200, resp.content
     order.refresh_from_db()
     assert order.status == "paid"
+
+
+def _signed_webhook(key="sk_test", ref="L2D_TXN_abc", amount=200000):
+    import hashlib, hmac, json
+    body = json.dumps({"Event": "charge_successful", "TransactionRef": ref,
+                       "Body": {"transaction_ref": ref, "transaction_status": "success",
+                                "amount": amount, "currency": "NGN"}}).encode()
+    return body, hmac.new(key.encode(), body, hashlib.sha512).hexdigest()
+
+
+def _post(body, sig):
+    with mock.patch("api.squad_service.SQUAD_SECRET_KEY", "sk_test"):
+        return APIClient().post("/api/squad/webhook/", data=body, content_type="application/json",
+                                HTTP_X_SQUAD_ENCRYPTED_BODY=sig)
+
+
+@pytest.mark.django_db
+def test_webhook_redelivery_is_duplicate_after_success():
+    _order()
+    body, sig = _signed_webhook()
+    assert _post(body, sig).json()["status"] == "paid"
+    assert _post(body, sig).json()["status"] == "duplicate"
+
+
+@pytest.mark.django_db
+def test_webhook_retried_when_first_attempt_crashed_midway():
+    from api.models import SquadWebhookEvent
+    _, _, order = _order()
+    body, sig = _signed_webhook()
+    SquadWebhookEvent.objects.create(event_id="L2D_TXN_abc", transaction_reference="L2D_TXN_abc", success=False)
+    assert _post(body, sig).json()["status"] == "paid"
+    order.refresh_from_db()
+    assert order.status == "paid"
+
+
+@pytest.mark.django_db
+def test_webhook_without_reference_rejected():
+    import hashlib, hmac, json
+    body = json.dumps({"Event": "x", "Body": {}}).encode()
+    sig = hmac.new(b"sk_test", body, hashlib.sha512).hexdigest()
+    assert _post(body, sig).status_code == 400
