@@ -14,7 +14,10 @@ from .models import ReportProject, PaymentOrder, SquadWebhookEvent, Report
 from .serializers import PaymentOrderSerializer
 from .enums import UserTier
 from .security import is_within_media_root
-from .squad_service import SquadError, initiate_transaction, verify_transaction, verify_webhook_signature
+from .squad_service import (
+    SquadError, initiate_transaction, verify_transaction, verify_webhook_signature,
+    amount_matches_kobo, order_amount_kobo,
+)
 from .telegram_service import send_payment_notification
 from .report_generator import generate_full_report
 from .document_exporter import generate_docx_report, export_report_documents, get_export_filename
@@ -235,22 +238,17 @@ class SquadCallbackView(views.APIView):
                 f'&type={order.order_type}'
             )
 
-        # Verify amount and currency match — use Decimal for exact comparison
-        expected_amount = Decimal(str(order.amount))
-        if tx_amount is not None:
-            try:
-                tx_amount_decimal = Decimal(str(tx_amount))
-            except (ValueError, TypeError):
-                tx_amount_decimal = None
-            if tx_amount_decimal is not None and tx_amount_decimal != expected_amount:
-                logger.warning(
-                    'Amount mismatch for order %s: expected %s, got %s',
-                    order.order_reference, expected_amount, tx_amount
-                )
-                order.status = 'review_required'
-                order.save(update_fields=['status', 'updated_at'])
-                frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:3000')
-                return redirect(f'{frontend_url}/dashboard/payment-failed?error=amount_mismatch')
+        # Verify amount (integer kobo) and currency
+        expected_kobo = order_amount_kobo(order)
+        if not amount_matches_kobo(tx_amount, expected_kobo):
+            logger.warning(
+                'Amount mismatch for order %s: expected %s kobo, got %s',
+                order.order_reference, expected_kobo, tx_amount
+            )
+            order.status = 'review_required'
+            order.save(update_fields=['status', 'updated_at'])
+            frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:3000')
+            return redirect(f'{frontend_url}/dashboard/payment-failed?error=amount_mismatch')
 
         if tx_currency != order.currency:
             logger.warning(
@@ -380,31 +378,27 @@ class SquadWebhookView(views.APIView):
                 logger.warning('Webhook for unknown transaction: %s', tx_ref)
                 return Response({'error': 'Order not found'}, status=status.HTTP_404_NOT_FOUND)
 
-        # Verify amount and currency — use Decimal for exact comparison
-        expected_amount = Decimal(str(order.amount))
-        if tx_amount is not None:
-            try:
-                tx_amount_decimal = Decimal(str(tx_amount))
-            except (ValueError, TypeError):
-                tx_amount_decimal = None
-            if tx_amount_decimal is not None and tx_amount_decimal != expected_amount:
-                webhook_event.error_message = f'Amount mismatch: expected {expected_amount}, got {tx_amount}'
-                webhook_event.success = True
-                webhook_event.save()
+        # Verify amount (integer kobo) and currency
+        expected_kobo = order_amount_kobo(order)
+        if not amount_matches_kobo(tx_amount, expected_kobo):
+            webhook_event.error_message = f'Amount mismatch: expected {expected_kobo} kobo, got {tx_amount}'
+            webhook_event.save()
+            if order.status != 'paid':
                 order.status = 'review_required'
                 order.save(update_fields=['status', 'updated_at'])
-                logger.warning(
-                    'Webhook amount mismatch for order %s: expected %s, got %s',
-                    order.order_reference, expected_amount, tx_amount
-                )
-                return Response({'error': 'Amount mismatch'}, status=status.HTTP_400_BAD_REQUEST)
+            logger.warning(
+                'Webhook amount mismatch for order %s: expected %s kobo, got %s',
+                order.order_reference, expected_kobo, tx_amount
+            )
+            return Response({'error': 'Amount mismatch'}, status=status.HTTP_400_BAD_REQUEST)
 
         if tx_currency != order.currency:
             webhook_event.error_message = f'Currency mismatch: expected {order.currency}, got {tx_currency}'
             webhook_event.success = True
             webhook_event.save()
-            order.status = 'review_required'
-            order.save(update_fields=['status', 'updated_at'])
+            if order.status != 'paid':
+                order.status = 'review_required'
+                order.save(update_fields=['status', 'updated_at'])
             logger.warning(
                 'Webhook currency mismatch for order %s: expected %s, got %s',
                 order.order_reference, order.currency, tx_currency
@@ -507,7 +501,7 @@ class SquadVerifyView(views.APIView):
             'squad_amount': tx_amount,
             'squad_currency': tx_currency,
             'order_status': order.status,
-            'amount_matches': tx_amount is None or Decimal(str(tx_amount)) == Decimal(str(order.amount)),
+            'amount_matches': amount_matches_kobo(tx_amount, order_amount_kobo(order)),
             'currency_matches': tx_currency == order.currency,
         })
 

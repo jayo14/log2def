@@ -39,3 +39,47 @@ def test_foreign_callback_url_is_replaced():
     with mock.patch("api.squad_views.initiate_transaction", return_value=checkout) as init:
         client.post(f"/api/projects/{project.id}/squad/initialize/", {"callback_url": "https://evil.example/x"}, format="json")
     assert init.call_args.kwargs["callback_url"] == "https://app.example.com/dashboard/payment-callback"
+
+
+def _verified(amount, status="success", currency="NGN"):
+    return {"data": {"transaction_status": status, "transaction_ref": "L2D_TXN_abc",
+                     "transaction_amount": amount, "transaction_currency_id": currency}}
+
+
+@pytest.mark.django_db
+def test_kobo_amount_marks_order_paid_and_unlocks_files():
+    _, _, order = _order()
+    with mock.patch("api.squad_views.verify_transaction", return_value=_verified(200000)):
+        resp = APIClient().get("/api/squad/callback/?transaction_ref=L2D_TXN_abc")
+    assert resp.status_code == 302 and "payment-success" in resp["Location"]
+    order.refresh_from_db()
+    assert order.status == "paid" and order.digital_files_unlocked
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("amount", [2000, 100000, None, "abc"])
+def test_wrong_or_missing_amount_goes_to_review(amount):
+    _, _, order = _order()
+    with mock.patch("api.squad_views.verify_transaction", return_value=_verified(amount)):
+        resp = APIClient().get("/api/squad/callback/?transaction_ref=L2D_TXN_abc")
+    assert "amount_mismatch" in resp["Location"]
+    order.refresh_from_db()
+    assert order.status == "review_required" and not order.digital_files_unlocked
+
+
+@pytest.mark.django_db
+def test_webhook_kobo_amount_accepted_with_valid_signature():
+    import hashlib, hmac, json
+    from django.test import override_settings
+    _, _, order = _order()
+    body = json.dumps({"Event": "charge_successful", "TransactionRef": "L2D_TXN_abc",
+                       "Body": {"transaction_ref": "L2D_TXN_abc", "transaction_status": "success",
+                                "amount": 200000, "currency": "NGN"}}).encode()
+    key = "sk_test"
+    sig = hmac.new(key.encode(), body, hashlib.sha512).hexdigest()
+    with mock.patch("api.squad_service.SQUAD_SECRET_KEY", key):
+        resp = APIClient().post("/api/squad/webhook/", data=body, content_type="application/json",
+                                HTTP_X_SQUAD_ENCRYPTED_BODY=sig)
+    assert resp.status_code == 200, resp.content
+    order.refresh_from_db()
+    assert order.status == "paid"
