@@ -351,3 +351,10 @@ EMAIL_BACKEND = os.getenv(
     'api.email_backends.ResendEmailBackend' if RESEND_API_KEY else 'django.core.mail.backends.console.EmailBackend',
 )
 DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'Log2Def <onboarding@resend.dev>')
+
+# --- Background jobs (RQ on an external Redis) ---
+# With REDIS_URL set, OCR and exports run on separate `manage.py run_worker` processes.
+# Without it the web process falls back to in-process threads (development / single-box).
+REDIS_URL = os.getenv('REDIS_URL', '').strip()
+RQ_QUEUE_NAME = os.getenv('RQ_QUEUE_NAME', 'log2def')
+RQ_JOB_TIMEOUT = int(os.getenv('RQ_JOB_TIMEOUT', '900'))
