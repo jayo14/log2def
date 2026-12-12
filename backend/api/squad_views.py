@@ -1,6 +1,7 @@
 from decimal import Decimal
 from django.shortcuts import redirect
 from django.db import transaction as db_transaction
+from django.db.models import F
 from django.utils import timezone
 from django.conf import settings
 from django.http import FileResponse, Http404
@@ -144,7 +145,7 @@ class SquadInitializeView(views.APIView):
         except SquadError as exc:
             logger.exception('Squad checkout initialization failed')
             return Response(
-                {'error': f'Payment initialization failed: {exc}'},
+                {'error': 'Payment could not be started. Please try again shortly.'},
                 status=status.HTTP_502_BAD_GATEWAY,
             )
 
@@ -487,7 +488,7 @@ class SquadVerifyView(views.APIView):
             verification = verify_transaction(transaction_ref)
         except SquadError as exc:
             return Response(
-                {'error': f'Verification failed: {exc}'},
+                {'error': 'Payment verification is unavailable right now. Please try again shortly.'},
                 status=status.HTTP_502_BAD_GATEWAY,
             )
 
@@ -620,8 +621,7 @@ class SecureDigitalDownloadView(views.APIView):
 
             filename = os.path.basename(resolved_path)
             if order:
-                order.download_count += 1
-                order.save(update_fields=['download_count'])
+                PaymentOrder.objects.filter(pk=order.pk).update(download_count=F('download_count') + 1)
 
             content_type = (
                 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
@@ -635,7 +635,7 @@ class SecureDigitalDownloadView(views.APIView):
             )
         except Exception as exc:
             logger.exception('Download generation failed')
-            return Response({'error': f'Download failed: {exc}'},
+            return Response({'error': 'The download could not be prepared. Please try again.'},
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 

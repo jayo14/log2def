@@ -1,4 +1,5 @@
 import os
+import json
 import re
 import sys
 import time
@@ -2335,6 +2336,9 @@ class PaymentOrderListCreateView(views.APIView):
         return Response(PaymentOrderSerializer(orders, many=True).data)
 
 
+MAX_ANALYTICS_METADATA_CHARS = 4000
+
+
 class AnalyticsEventView(views.APIView):
     permission_classes = (IsAuthenticated,)
 
@@ -2346,12 +2350,14 @@ class AnalyticsEventView(views.APIView):
         project = None
         if project_id:
             project = get_user_project(request.user, project_id)
-        step_name = request.data.get("step_name", "unknown")
-        screen_id = request.data.get("screen_id", "")
-        event_type = request.data.get("event_type", "view")
+        step_name = str(request.data.get("step_name", "unknown"))[:64]
+        screen_id = str(request.data.get("screen_id", ""))[:64]
+        event_type = str(request.data.get("event_type", "view"))[:64]
         metadata = request.data.get("metadata", {})
         if not isinstance(metadata, dict):
-            metadata = {"raw": metadata}
+            metadata = {"raw": str(metadata)[:500]}
+        if len(json.dumps(metadata, default=str)) > MAX_ANALYTICS_METADATA_CHARS:
+            return Response({"error": "Event metadata is too large."}, status=status.HTTP_400_BAD_REQUEST)
 
         from .models import UserAnalyticsEvent
         event = UserAnalyticsEvent.objects.create(
