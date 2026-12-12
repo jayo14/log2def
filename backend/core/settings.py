@@ -343,10 +343,11 @@ TELEGRAM_CHAT_ID = os.getenv('TELEGRAM_CHAT_ID', '').strip()
 
 
 # --- Email (password reset) ---
-EMAIL_BACKEND = os.getenv('EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend')
-EMAIL_HOST = os.getenv('EMAIL_HOST', '')
-EMAIL_PORT = int(os.getenv('EMAIL_PORT', '587'))
-EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '')
-EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
-EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', 'True').lower() in ('true', '1', 'yes')
-DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'Log2Def <no-reply@log2def.local>')
+# Set RESEND_API_KEY to send through Resend's HTTPS API (Render's free tier blocks SMTP).
+# DEFAULT_FROM_EMAIL must use a domain verified in Resend.
+RESEND_API_KEY = os.getenv('RESEND_API_KEY', '').strip()
+EMAIL_BACKEND = os.getenv(
+    'EMAIL_BACKEND',
+    'api.email_backends.ResendEmailBackend' if RESEND_API_KEY else 'django.core.mail.backends.console.EmailBackend',
+)
+DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'Log2Def <onboarding@resend.dev>')

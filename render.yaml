@@ -42,6 +42,10 @@ services:
         sync: false
       - key: S3_PUBLIC_URL
         sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: DEFAULT_FROM_EMAIL
+        sync: false
       - key: SQUAD_SECRET_KEY
         sync: false
       - key: SQUAD_PUBLIC_KEY
