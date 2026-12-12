@@ -35,10 +35,11 @@ def get_queue():
     return Queue(settings.RQ_QUEUE_NAME, connection=get_redis(), default_timeout=settings.RQ_JOB_TIMEOUT)
 
 
-def dispatch(func, *args) -> str:
+def dispatch(func, *args, local_only: bool = False) -> str:
     """Run `func(*args)` on the worker queue, or in a thread when no queue is available.
-    Returns 'queue' or 'thread'. `func` must be importable (module-level)."""
-    if queue_enabled():
+    Returns 'queue' or 'thread'. `func` must be importable (module-level).
+    local_only forces the thread path (e.g. the source file is not in shared storage)."""
+    if queue_enabled() and not local_only:
         try:
             get_queue().enqueue(
                 func, *args,
