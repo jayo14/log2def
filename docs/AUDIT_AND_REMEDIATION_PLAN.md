@@ -38,6 +38,8 @@ Severity: **Critical** = exploitable now, data or money at risk. **High** = seri
 | F-04 | **`PaymentOrderListCreateView.post` is mass-assignable.** The serializer leaves `amount`, `amount_kobo`, `transaction_reference`, `payment_method`, `callback_url` and `squad_metadata` writable. | `api/serializers.py:498-514`, `views.py:2397-2421` | A user can create orders with arbitrary amounts and references. These pending rows can collide with real references (unique constraint) and pollute reconciliation. Money is not directly unlocked, since `status` and `digital_files_unlocked` are read-only. The endpoint should not exist, because orders are created server-side by `SquadInitializeView`. |
 | F-05 | **Gemini API key leaks to clients and logs.** The key is sent as `?key=` in the URL (`ai_provider.py:95`). Failures are wrapped as `str(last_error)`, and `requests` exceptions embed the full URL. The message is then stored in `doc.error_message` (`views.py:483`) and returned in API responses and `EXPORT_JOBS`. | `api/ai_provider.py:95,119`, `views.py:483,1733` | Any student who triggers an AI failure can read the server's Gemini key. |
 
+| F-38 | **Live-looking object-storage credentials were hard-coded** as argparse defaults in `migrate_storage_assets.py` (`NEON_S3_ACCESS_KEY` / `NEON_S3_SECRET_KEY` fallbacks), together with the source endpoint and a real bucket name default. Found late because the initial secret scan did not cover this key format. | `backend/api/management/commands/migrate_storage_assets.py`, `core/settings.py`, `api/storage.py` | Anyone with read access to the repository could use them. They remain in git history (commit `cfec650` onward), so **they must be rotated**; removing them from the code does not revoke them. |
+
 ### High
 
 | ID | Finding | Where | Impact |
@@ -174,4 +176,4 @@ Also done: F-13 (long-poll hold capped at 8s, export status no longer blocks) an
 
 Still open: F-09 token lifetimes and refresh flow, F-12 upload limits, F-08 webhook unique constraint, F-18 to F-21, F-23 onward, and the three failing tests.
 
-Rotate the Gemini, S3, Squad and Telegram credentials once these changes are deployed.
+**Rotate immediately:** the Neon storage access key and secret that were committed in `migrate_storage_assets.py` (F-38). Also rotate the Gemini, S3, Squad and Telegram credentials once these changes are deployed.
