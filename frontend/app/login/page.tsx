@@ -110,9 +110,6 @@ export default function LoginPage() {
     setLoading(true);
     try {
       const res = await authApi.requestPasswordReset(forgotEmail.trim());
-      if (res.reset_token) {
-        setResetToken(res.reset_token);
-      }
       setForgotDone(true);
       showToast(res.detail || 'Reset link sent to ' + forgotEmail);
     } catch (err: any) {
@@ -127,9 +124,6 @@ export default function LoginPage() {
     setResendCountdown(30);
     try {
       const res = await authApi.requestPasswordReset(forgotEmail.trim());
-      if (res.reset_token) {
-        setResetToken(res.reset_token);
-      }
       showToast(res.detail || 'Reset link sent again');
     } catch (err: any) {
       showToast(err.message || 'Failed to resend reset link');
@@ -405,10 +399,10 @@ export default function LoginPage() {
                         onClick={(e) => {
                           e.preventDefault();
                           setView('reset');
-                          window.location.hash = resetToken ? `/reset?token=${encodeURIComponent(resetToken)}` : '/reset';
+                          window.location.hash = '/reset';
                         }}
                       >
-                        Open the link (demo)
+                        Enter reset code
                       </a>
                       <button
                         className="btn ghost"

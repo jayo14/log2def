@@ -1,16 +1,17 @@
 import os
+import json
 import re
 import sys
 import time
 import hashlib
 import logging
-import threading
 from io import BytesIO
 from html import escape, unescape
 from html.parser import HTMLParser
 from pathlib import Path
 from django.db import transaction
 from django.conf import settings
+from django.utils import timezone
 from django.contrib.auth.models import User
 from django.shortcuts import get_object_or_404
 from django.http import FileResponse, Http404, HttpResponse
@@ -20,7 +21,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from .security import (
-    validate_file_content, sanitize_html,
+    validate_file_content, sanitize_html, is_within_media_root, get_safe_upload_filename,
     AuthRateThrottle, HeavyGenerationRateThrottle, UploadRateThrottle
 )
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -30,13 +31,19 @@ from drf_spectacular.utils import extend_schema, extend_schema_view, OpenApiPara
 
 logger = logging.getLogger(__name__)
 
+
+def _md5(data):
+    """Non-cryptographic fingerprint (ETag / change detection only)."""
+    return hashlib.md5(data, usedforsecurity=False)
+
 from .models import (
     ReportProject, ReportTemplate, SourceDocument, 
     ExtractedPage, LogbookEntry, Report, ReportSection, ReportVersion,
-    DefenceQuestion, DefenceSession, PaymentOrder, Fact, ReportParagraph, ReportImage
+    DefenceQuestion, DefenceSession, PaymentOrder, Fact, ReportParagraph, ReportImage, ExportJob
 )
 from django.core.signing import TimestampSigner, BadSignature, SignatureExpired
 from .guided_intake import intake_answer_complete
+from .enums import UserTier
 from .serializers import (
     UserRegistrationSerializer, UserSerializer,
     ReportProjectSerializer, ReportProjectDetailSerializer,
@@ -55,6 +62,7 @@ from .serializers import (
     PaymentOrderSerializer
 )
 from .document_processor import process_source_document
+from .jobs import dispatch, run_document_job, run_export_job
 from .report_generator import generate_full_report, regenerate_single_section
 from .document_exporter import generate_docx_report, export_report_documents, get_export_filename
 from .defence_generator import (
@@ -69,6 +77,7 @@ from .feature_flags import get_all_feature_flags, is_feature_enabled, require_fe
 def _process_report_image(uploaded_file):
     from PIL import Image, ImageOps
 
+    Image.MAX_IMAGE_PIXELS = settings.MAX_IMAGE_PIXELS
     with Image.open(uploaded_file) as source:
         image = ImageOps.exif_transpose(source)
         has_alpha = image.mode in ("RGBA", "LA") or ("transparency" in image.info)
@@ -180,17 +189,17 @@ class PasswordResetRequestView(views.APIView):
         serializer.is_valid(raise_exception=True)
         email = serializer.validated_data['email'].strip().lower()
 
-        user = User.objects.filter(email__iexact=email).first()
-        token = None
+        user = User.objects.filter(email__iexact=email, is_active=True).first()
         if user:
-            from django.core.signing import TimestampSigner
-            signer = TimestampSigner(salt='password-reset-salt')
-            token = signer.sign(f"{user.pk}:{user.password[-16:]}")
+            from .password_reset import send_password_reset_email
+            try:
+                send_password_reset_email(user)
+            except Exception:
+                logger.exception("Password reset email failed for user %s", user.pk)
 
+        # Identical response whether or not the account exists; the token is only ever emailed.
         return Response({
-            "detail": f"If an account exists for {email}, a reset link has been dispatched.",
-            "reset_token": token,
-            "reset_url": f"/login?view=reset&token={token}" if token else None,
+            "detail": "If an account exists for that email, a reset link has been sent.",
         }, status=status.HTTP_200_OK)
 
 
@@ -342,14 +351,16 @@ class GuidelineUploadView(views.APIView):
 
         extracted_text = ''
         if file_obj:
-            if file_obj.size > settings.MAX_UPLOAD_SIZE_BYTES:
-                return Response({"detail": "File size exceeds the 15MB upload limit."}, status=status.HTTP_400_BAD_REQUEST)
+            try:
+                validate_file_content(file_obj)
+            except ValidationError as ve:
+                return Response({"detail": ve.messages[0]}, status=status.HTTP_400_BAD_REQUEST)
             
             project.custom_guideline_file = file_obj
             try:
                 from .storage import upload_object
                 file_obj.seek(0)
-                upload_object(key=f"guidelines/{file_obj.name}", body=file_obj.read(), content_type=getattr(file_obj, 'content_type', None))
+                upload_object(key=f"projects/{project.id}/guidelines/{get_safe_upload_filename(file_obj.name)}", body=file_obj.read(), content_type=getattr(file_obj, 'content_type', None))
                 file_obj.seek(0)
             except Exception:
                 pass
@@ -462,17 +473,18 @@ class DocumentListUploadView(views.APIView):
                     client_upload_id=item_upload_id,
                     status='uploaded'
                 )
+                in_shared_storage = False
                 try:
                     from .storage import upload_object
                     if doc.file and os.path.exists(doc.file.path):
-                        upload_object(key=doc.file.name, body=doc.file.path)
+                        in_shared_storage = bool(upload_object(key=doc.file.name, body=doc.file.path))
                 except Exception:
-                    pass
+                    logger.warning("Could not copy document %s to object storage", doc.id, exc_info=True)
 
                 should_async = is_async or file_obj.size > 2 * 1024 * 1024 or verified_type == 'pdf'
                 if should_async and not is_testing:
-                    t = threading.Thread(target=process_source_document, args=(doc.id,), daemon=True)
-                    t.start()
+                    # A remote worker can only read the file from object storage.
+                    dispatch(run_document_job, doc.id, local_only=not in_shared_storage)
                 else:
                     try:
                         process_source_document(doc.id)
@@ -501,8 +513,8 @@ class DocumentListUploadView(views.APIView):
                 status='uploaded'
             )
             if is_async and not is_testing:
-                t = threading.Thread(target=process_source_document, args=(doc.id,), daemon=True)
-                t.start()
+                # Typed notes live in the database row, so any worker can process them.
+                dispatch(run_document_job, doc.id)
             else:
                 process_source_document(doc.id)
                 doc.refresh_from_db()
@@ -531,9 +543,15 @@ class ReportImageListView(views.APIView):
         if project.report_images.count() >= 6:
             return Response({"error": "This report allows up to six pictures."}, status=status.HTTP_400_BAD_REQUEST)
         try:
+            if validate_file_content(upload) != 'image':
+                return Response({"error": "Upload a JPG, PNG or WEBP picture."}, status=status.HTTP_400_BAD_REQUEST)
+        except ValidationError as ve:
+            return Response({"error": ve.messages[0]}, status=status.HTTP_400_BAD_REQUEST)
+        try:
             processed, content_type, extension, width, height, low_resolution = _process_report_image(upload)
-        except Exception as exc:
-            return Response({"error": f"Image processing failed: {exc}"}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            logger.warning("Report image processing failed for project %s", project.id, exc_info=True)
+            return Response({"error": "This image could not be processed. Try a different JPG or PNG."}, status=status.HTTP_400_BAD_REQUEST)
         image = ReportImage.objects.create(
             project=project,
             original_filename=upload.name,
@@ -690,8 +708,7 @@ class DocumentDownloadView(views.APIView):
             raise Http404("Document file does not exist on disk.")
 
         resolved_path = os.path.realpath(doc.file.path)
-        media_root = os.path.realpath(settings.MEDIA_ROOT)
-        if not resolved_path.startswith(media_root):
+        if not is_within_media_root(resolved_path):
             raise Http404("Access denied: Invalid file path.")
 
         return FileResponse(open(resolved_path, 'rb'), as_attachment=True, filename=doc.original_filename)
@@ -992,7 +1009,7 @@ class InstitutionLogoView(views.APIView):
             raise Http404("Logo asset not found on disk.")
         
         stat_result = abs_path.stat()
-        etag = f'"{hashlib.md5(f"{stat_result.st_mtime}-{stat_result.st_size}".encode()).hexdigest()}"'
+        etag = f'"{_md5(f"{stat_result.st_mtime}-{stat_result.st_size}".encode()).hexdigest()}"'
         if request.headers.get('If-None-Match') == etag:
             from django.http import HttpResponseNotModified
             resp = HttpResponseNotModified()
@@ -1128,6 +1145,10 @@ class ReportGenerateView(views.APIView):
             )
 
 
+# Each held poll occupies a web thread, so keep the hold short and let clients re-poll.
+LONG_POLL_MAX_SECONDS = 8
+
+
 class ProjectLongPollView(views.APIView):
     permission_classes = (IsAuthenticated,)
 
@@ -1143,7 +1164,7 @@ class ProjectLongPollView(views.APIView):
         timeout = 0
         if raw_timeout:
             try:
-                timeout = max(0, min(int(raw_timeout), 25))
+                timeout = max(0, min(int(raw_timeout), LONG_POLL_MAX_SECONDS))
             except (ValueError, TypeError):
                 timeout = 0
 
@@ -1164,7 +1185,7 @@ class ProjectLongPollView(views.APIView):
             report_sections = project.report.sections.count() if has_report else 0
 
             raw_sig = f"{docs_total}:{docs_processed}:{docs_errors}:{entries_count}:{verified_count}:{report_version}:{report_sections}"
-            state_hash = hashlib.md5(raw_sig.encode('utf-8')).hexdigest()[:12]
+            state_hash = _md5(raw_sig.encode('utf-8')).hexdigest()[:12]
 
             return {
                 "state_hash": state_hash,
@@ -1200,7 +1221,7 @@ class ProjectLongPollView(views.APIView):
                     "has_changes": False,
                     **snapshot
                 })
-            time.sleep(0.5)
+            time.sleep(1.0)
             project.refresh_from_db()
 
 
@@ -1670,7 +1691,7 @@ class SectionRegenerateView(views.APIView):
 
 # --- Document Export Views & Async Job Pipeline ---
 
-EXPORT_JOBS = {}  # In-memory job registry for async export polling: (project_id, fmt) -> dict
+EXPORT_JOB_STALE_SECONDS = 20 * 60
 
 
 def _quality_gate_failure(report):
@@ -1686,55 +1707,6 @@ def _quality_gate_failure(report):
 
 def _export_is_current(path, report):
     return path.exists() and path.stat().st_mtime >= report.updated_at.timestamp()
-
-
-def run_export_background(project_id: int, fmt: str):
-    """
-    Background worker thread for asynchronous PDF/DOCX generation.
-    """
-    from django.db import close_old_connections
-    close_old_connections()
-    key = (project_id, fmt)
-    EXPORT_JOBS[key] = {'status': 'processing', 'progress_percent': 35, 'error': None}
-    try:
-        from .models import ReportProject
-        project = ReportProject.objects.filter(id=project_id).first()
-        if not project or not hasattr(project, 'report'):
-            EXPORT_JOBS[key] = {'status': 'failed', 'progress_percent': 0, 'error': 'Report not generated'}
-            return
-
-        is_paid_or_pro = project.is_pro or project.payment_orders.filter(
-            status='paid', digital_files_unlocked=True
-        ).exists()
-
-        if fmt == 'docx':
-            try:
-                path = generate_docx_report(project.report, enforce_quality=True)
-            except Exception as e:
-                if is_paid_or_pro:
-                    logger.warning(f"Quality gate error on docx export for project {project_id}; generating with enforce_quality=False: {e}")
-                    path = generate_docx_report(project.report, enforce_quality=False)
-                else:
-                    raise
-            EXPORT_JOBS[key] = {'status': 'ready', 'progress_percent': 100, 'error': None, 'path': path}
-        else:
-            try:
-                res = export_report_documents(project.report, enforce_quality=True)
-            except Exception as e:
-                if is_paid_or_pro:
-                    logger.warning(f"Quality gate error on pdf export for project {project_id}; generating with enforce_quality=False: {e}")
-                    res = export_report_documents(project.report, enforce_quality=False)
-                else:
-                    raise
-            EXPORT_JOBS[key] = {'status': 'ready', 'progress_percent': 100, 'error': None, 'path': res['pdf_path']}
-    except Exception as exc:
-        from .document_quality import QualityGateError
-        EXPORT_JOBS[key] = {
-            'status': 'failed', 'progress_percent': 0, 'error': str(exc),
-            'quality_gate': exc.result if isinstance(exc, QualityGateError) else None,
-        }
-    finally:
-        close_old_connections()
 
 
 class ExportStatusView(views.APIView):
@@ -1794,102 +1766,66 @@ class ExportStatusView(views.APIView):
         poll_timeout = 0
         if raw_timeout:
             try:
-                poll_timeout = max(0, min(int(raw_timeout), 25))
+                # Short holds only: each wait occupies a web thread, so clients should poll.
+                poll_timeout = max(0, min(int(raw_timeout), 5))
             except (ValueError, TypeError):
                 poll_timeout = 0
 
         trigger = request.query_params.get('trigger', 'false').lower() in ('true', '1')
-        key = (project.id, fmt)
-
         expected_filename = get_export_filename(project, fmt)
         export_dir = Path(settings.MEDIA_ROOT) / "projects" / str(project.id) / "exports"
         file_path = export_dir / expected_filename
 
         clean_title = re.sub(r'[^a-zA-Z0-9_\-]', '_', project.title or "SIWES_Report")
-        legacy_filename = f"{clean_title}_v{project.report.version}.{fmt}"
-        legacy_path = export_dir / legacy_filename
+        legacy_path = export_dir / f"{clean_title}_v{project.report.version}.{fmt}"
         if not file_path.exists() and legacy_path.exists() and legacy_path.stat().st_size > 0:
             file_path = legacy_path
 
-        job = EXPORT_JOBS.get(key)
+        job = project.export_jobs.filter(fmt=fmt).first()
+        if job and job.status in ExportJob.ACTIVE_STATUSES and \
+                (timezone.now() - job.updated_at).total_seconds() > EXPORT_JOB_STALE_SECONDS:
+            job.status, job.error = 'failed', 'Export was interrupted. Please try again.'
+            job.save(update_fields=['status', 'error', 'updated_at'])
 
-        if trigger and (not job or job.get('status') in ['failed', 'ready', 'idle']):
-            t = threading.Thread(target=run_export_background, args=(project.id, fmt), daemon=True)
-            t.start()
-            if poll_timeout == 0:
-                return Response({
-                    "project_id": project.id,
-                    "format": fmt,
-                    "status": "processing",
-                    "progress_percent": 30,
-                    "download_url": None,
-                    "filename": expected_filename,
-                    "error": None
-                })
+        if trigger and (job is None or job.status not in ExportJob.ACTIVE_STATUSES):
+            job = ExportJob.objects.create(project=project, fmt=fmt)
+            dispatch(run_export_job, job.id)
 
-        start_time = time.time()
-        while True:
-            job = EXPORT_JOBS.get(key)
-            if _export_is_current(file_path, project.report) and (not trigger or (job and job.get('status') == 'ready')):
-                signer = TimestampSigner(salt='report-export-download')
-                token = signer.sign(f"{project.id}:{request.user.id}:{fmt}")
-                download_url = f"/api/projects/{project.id}/export/download/?format={fmt}&token={token}"
-                return Response({
-                    "project_id": project.id,
-                    "format": fmt,
-                    "status": "ready",
-                    "progress_percent": 100,
-                    "download_url": download_url,
-                    "filename": expected_filename,
-                    "error": None
-                })
+        deadline = time.time() + poll_timeout
+        while job and job.status in ExportJob.ACTIVE_STATUSES and time.time() < deadline:
+            time.sleep(0.5)
+            job.refresh_from_db()
 
-            if job:
-                status_val = job.get('status', 'processing')
-                if status_val in ['ready', 'failed']:
-                    signer = TimestampSigner(salt='report-export-download')
-                    token = signer.sign(f"{project.id}:{request.user.id}:{fmt}")
-                    dl = f"/api/projects/{project.id}/export/download/?format={fmt}&token={token}" if status_val == 'ready' else None
-                    return Response({
-                        "project_id": project.id,
-                        "format": fmt,
-                        "status": status_val,
-                        "progress_percent": job.get('progress_percent', 100 if status_val == 'ready' else 0),
-                        "download_url": dl,
-                        "filename": expected_filename,
-                        "error": job.get('error'),
-                        "quality_gate": job.get('quality_gate'),
-                    })
+        def signed_url():
+            token = TimestampSigner(salt='report-export-download').sign(f"{project.id}:{request.user.id}:{fmt}")
+            return f"/api/projects/{project.id}/export/download/?format={fmt}&token={token}"
 
-            if poll_timeout <= 0 or (time.time() - start_time) >= poll_timeout:
-                break
-            time.sleep(0.4)
-
-        if job:
-            status_val = job.get('status', 'processing')
-            signer = TimestampSigner(salt='report-export-download')
-            token = signer.sign(f"{project.id}:{request.user.id}:{fmt}")
-            dl = f"/api/projects/{project.id}/export/download/?format={fmt}&token={token}" if status_val == 'ready' else None
-            return Response({
-                "project_id": project.id,
-                "format": fmt,
-                "status": status_val,
-                "progress_percent": job.get('progress_percent', 50),
-                "download_url": dl,
-                "filename": expected_filename,
-                "error": job.get('error'),
-                "quality_gate": job.get('quality_gate'),
-            })
-
-        return Response({
+        body = {
             "project_id": project.id,
             "format": fmt,
-            "status": "idle",
-            "progress_percent": 0,
-            "download_url": None,
             "filename": expected_filename,
-            "error": None
-        })
+            "download_url": None,
+            "error": None,
+        }
+        report_updated = project.report.updated_at
+        if job:
+            body["status"] = job.status
+            body["progress_percent"] = job.progress_percent
+            if job.status == 'ready':
+                if job.updated_at >= report_updated:
+                    body["download_url"] = signed_url()
+                else:  # report edited after this export was built
+                    body["status"], body["progress_percent"] = 'idle', 0
+            elif job.status == 'failed':
+                body["error"] = job.error
+                body["quality_gate"] = job.quality_gate
+            return Response(body)
+
+        if _export_is_current(file_path, project.report):
+            body.update(status="ready", progress_percent=100, download_url=signed_url())
+        else:
+            body.update(status="idle", progress_percent=0)
+        return Response(body)
 
 
 class ExportDownloadView(views.APIView):
@@ -1998,8 +1934,7 @@ class ExportDownloadView(views.APIView):
             raise Http404(f"Exported file {expected_filename} not found.")
 
         resolved_path = os.path.realpath(str(file_path))
-        media_root = os.path.realpath(settings.MEDIA_ROOT)
-        if not resolved_path.startswith(media_root):
+        if not is_within_media_root(resolved_path):
             raise Http404("Access denied: Invalid export path.")
 
         content_type = 'application/pdf' if fmt == 'pdf' else 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
@@ -2053,8 +1988,7 @@ class ExportDocxView(views.APIView):
             raise Http404("Document could not be generated.")
 
         resolved_path = os.path.realpath(docx_path)
-        media_root = os.path.realpath(settings.MEDIA_ROOT)
-        if not resolved_path.startswith(media_root):
+        if not is_within_media_root(resolved_path):
             raise Http404("Access denied: Invalid export path.")
 
         filename = os.path.basename(resolved_path)
@@ -2109,8 +2043,7 @@ class ExportPdfView(views.APIView):
                 return Response({"error": f"PDF export failed: {str(e)}"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         resolved_path = os.path.realpath(pdf_path)
-        media_root = os.path.realpath(settings.MEDIA_ROOT)
-        if not resolved_path.startswith(media_root):
+        if not is_within_media_root(resolved_path):
             raise Http404("Access denied: Invalid export path.")
 
         filename = os.path.basename(resolved_path)
@@ -2407,18 +2340,8 @@ class PaymentOrderListCreateView(views.APIView):
         orders = project.payment_orders.all()
         return Response(PaymentOrderSerializer(orders, many=True).data)
 
-    @extend_schema(
-        tags=['Payment & Delivery'],
-        summary='Record a payment or delivery order in database',
-        request=PaymentOrderSerializer,
-        responses={201: PaymentOrderSerializer}
-    )
-    def post(self, request, project_id):
-        project = get_user_project(request.user, project_id)
-        serializer = PaymentOrderSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        order = serializer.save(user=request.user, project=project)
-        return Response(PaymentOrderSerializer(order).data, status=status.HTTP_201_CREATED)
+
+MAX_ANALYTICS_METADATA_CHARS = 4000
 
 
 class AnalyticsEventView(views.APIView):
@@ -2432,12 +2355,14 @@ class AnalyticsEventView(views.APIView):
         project = None
         if project_id:
             project = get_user_project(request.user, project_id)
-        step_name = request.data.get("step_name", "unknown")
-        screen_id = request.data.get("screen_id", "")
-        event_type = request.data.get("event_type", "view")
+        step_name = str(request.data.get("step_name", "unknown"))[:64]
+        screen_id = str(request.data.get("screen_id", ""))[:64]
+        event_type = str(request.data.get("event_type", "view"))[:64]
         metadata = request.data.get("metadata", {})
         if not isinstance(metadata, dict):
-            metadata = {"raw": metadata}
+            metadata = {"raw": str(metadata)[:500]}
+        if len(json.dumps(metadata, default=str)) > MAX_ANALYTICS_METADATA_CHARS:
+            return Response({"error": "Event metadata is too large."}, status=status.HTTP_400_BAD_REQUEST)
 
         from .models import UserAnalyticsEvent
         event = UserAnalyticsEvent.objects.create(

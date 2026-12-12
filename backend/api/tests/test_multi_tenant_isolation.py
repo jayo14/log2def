@@ -3,6 +3,7 @@ import sys
 import uuid
 from pathlib import Path
 import pytest
+from django.db import transaction
 
 BACKEND = Path(__file__).resolve().parents[2]
 if str(BACKEND) not in sys.path:
@@ -44,7 +45,8 @@ def test_cross_tenant_fact_citation_blocked():
         )
 
         with pytest.raises(ValidationError, match="ReportParagraph cannot cite Facts belonging to another project"):
-            para.facts.add(fact2)
+            with transaction.atomic():  # savepoint so the expected failure doesn't poison the test transaction
+                para.facts.add(fact2)
 
         # 2. Citing proj1's own fact MUST succeed
         para.facts.add(fact1)
@@ -62,7 +64,8 @@ def test_cross_tenant_fact_citation_blocked():
 
         sec.source_links = [fact2.id]
         with pytest.raises(ValidationError, match="ReportSection cannot cite facts from another project"):
-            sec.save()
+            with transaction.atomic():
+                sec.save()
 
         # 4. Setting source_links to proj1's own fact MUST succeed
         sec.source_links = [fact1.id]

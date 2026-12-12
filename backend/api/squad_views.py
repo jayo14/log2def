@@ -1,6 +1,7 @@
 from decimal import Decimal
 from django.shortcuts import redirect
 from django.db import transaction as db_transaction
+from django.db.models import F
 from django.utils import timezone
 from django.conf import settings
 from django.http import FileResponse, Http404
@@ -13,7 +14,11 @@ from .feature_flags import is_feature_enabled, require_feature_flag
 from .models import ReportProject, PaymentOrder, SquadWebhookEvent, Report
 from .serializers import PaymentOrderSerializer
 from .enums import UserTier
-from .squad_service import SquadError, initiate_transaction, verify_transaction, verify_webhook_signature
+from .security import is_within_media_root
+from .squad_service import (
+    SquadError, initiate_transaction, verify_transaction, verify_webhook_signature,
+    amount_matches_kobo, order_amount_kobo,
+)
 from .telegram_service import send_payment_notification
 from .report_generator import generate_full_report
 from .document_exporter import generate_docx_report, export_report_documents, get_export_filename
@@ -105,9 +110,9 @@ class SquadInitializeView(views.APIView):
                 )
 
         # Build callback URL for Squad redirect after payment
-        callback_url = request.data.get('callback_url') or ''
-        if not callback_url:
-            frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:3000')
+        frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:3000').rstrip('/')
+        callback_url = str(request.data.get('callback_url') or '')
+        if not (callback_url == frontend_url or callback_url.startswith(frontend_url + '/')):
             callback_url = f'{frontend_url}/dashboard/payment-callback'
 
         # Generate a unique transaction reference
@@ -140,7 +145,7 @@ class SquadInitializeView(views.APIView):
         except SquadError as exc:
             logger.exception('Squad checkout initialization failed')
             return Response(
-                {'error': f'Payment initialization failed: {exc}'},
+                {'error': 'Payment could not be started. Please try again shortly.'},
                 status=status.HTTP_502_BAD_GATEWAY,
             )
 
@@ -225,22 +230,26 @@ class SquadCallbackView(views.APIView):
                 frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:3000')
                 return redirect(f'{frontend_url}/dashboard/payment-failed?error=order_not_found')
 
-        # Verify amount and currency match — use Decimal for exact comparison
-        expected_amount = Decimal(str(order.amount))
-        if tx_amount is not None:
-            try:
-                tx_amount_decimal = Decimal(str(tx_amount))
-            except (ValueError, TypeError):
-                tx_amount_decimal = None
-            if tx_amount_decimal is not None and tx_amount_decimal != expected_amount:
-                logger.warning(
-                    'Amount mismatch for order %s: expected %s, got %s',
-                    order.order_reference, expected_amount, tx_amount
-                )
-                order.status = 'review_required'
-                order.save(update_fields=['status', 'updated_at'])
-                frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:3000')
-                return redirect(f'{frontend_url}/dashboard/payment-failed?error=amount_mismatch')
+        # A paid order is terminal: a replayed callback must never change it.
+        if order.status == 'paid':
+            frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:3000')
+            return redirect(
+                f'{frontend_url}/dashboard/payment-success?order_ref={order.order_reference}'
+                f'&transaction_ref={order.squad_transaction_reference}'
+                f'&type={order.order_type}'
+            )
+
+        # Verify amount (integer kobo) and currency
+        expected_kobo = order_amount_kobo(order)
+        if not amount_matches_kobo(tx_amount, expected_kobo):
+            logger.warning(
+                'Amount mismatch for order %s: expected %s kobo, got %s',
+                order.order_reference, expected_kobo, tx_amount
+            )
+            order.status = 'review_required'
+            order.save(update_fields=['status', 'updated_at'])
+            frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:3000')
+            return redirect(f'{frontend_url}/dashboard/payment-failed?error=amount_mismatch')
 
         if tx_currency != order.currency:
             logger.warning(
@@ -294,8 +303,9 @@ class SquadCallbackView(views.APIView):
         else:
             with db_transaction.atomic():
                 order = PaymentOrder.objects.select_for_update().get(pk=order.pk)
-                order.status = 'failed'
-                order.save(update_fields=['status', 'updated_at'])
+                if order.status == 'pending':
+                    order.status = 'failed'
+                    order.save(update_fields=['status', 'updated_at'])
             frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:3000')
             return redirect(
                 f'{frontend_url}/dashboard/payment-failed?order_ref={order.order_reference}'
@@ -342,20 +352,23 @@ class SquadWebhookView(views.APIView):
         tx_amount = body.get('amount')
         tx_currency = body.get('currency', 'NGN')
 
-        # Idempotency: check if already processed
+        # Idempotency: an event that finished successfully is never processed twice, but one
+        # that was recorded and then crashed mid-way must be retried when Squad redelivers.
         event_id = payload.get('TransactionRef') or tx_ref or ''
-        if SquadWebhookEvent.objects.filter(event_id=event_id).exists():
+        if not event_id:
+            return Response({'error': 'Missing transaction reference'}, status=status.HTTP_400_BAD_REQUEST)
+        webhook_event, created = SquadWebhookEvent.objects.get_or_create(
+            event_id=event_id,
+            defaults={
+                'transaction_reference': tx_ref,
+                'event_type': event_type,
+                'payload': payload,
+                'success': False,
+            },
+        )
+        if not created and webhook_event.success:
             logger.info('Duplicate webhook event ignored: %s', event_id)
             return Response({'status': 'duplicate'}, status=status.HTTP_200_OK)
-
-        # Record the webhook event
-        webhook_event = SquadWebhookEvent.objects.create(
-            event_id=event_id,
-            transaction_reference=tx_ref,
-            event_type=event_type,
-            payload=payload,
-            success=False,
-        )
 
         # Find the internal order
         try:
@@ -369,31 +382,26 @@ class SquadWebhookView(views.APIView):
                 logger.warning('Webhook for unknown transaction: %s', tx_ref)
                 return Response({'error': 'Order not found'}, status=status.HTTP_404_NOT_FOUND)
 
-        # Verify amount and currency — use Decimal for exact comparison
-        expected_amount = Decimal(str(order.amount))
-        if tx_amount is not None:
-            try:
-                tx_amount_decimal = Decimal(str(tx_amount))
-            except (ValueError, TypeError):
-                tx_amount_decimal = None
-            if tx_amount_decimal is not None and tx_amount_decimal != expected_amount:
-                webhook_event.error_message = f'Amount mismatch: expected {expected_amount}, got {tx_amount}'
-                webhook_event.success = True
-                webhook_event.save()
+        # Verify amount (integer kobo) and currency
+        expected_kobo = order_amount_kobo(order)
+        if not amount_matches_kobo(tx_amount, expected_kobo):
+            webhook_event.error_message = f'Amount mismatch: expected {expected_kobo} kobo, got {tx_amount}'
+            webhook_event.save()
+            if order.status != 'paid':
                 order.status = 'review_required'
                 order.save(update_fields=['status', 'updated_at'])
-                logger.warning(
-                    'Webhook amount mismatch for order %s: expected %s, got %s',
-                    order.order_reference, expected_amount, tx_amount
-                )
-                return Response({'error': 'Amount mismatch'}, status=status.HTTP_400_BAD_REQUEST)
+            logger.warning(
+                'Webhook amount mismatch for order %s: expected %s kobo, got %s',
+                order.order_reference, expected_kobo, tx_amount
+            )
+            return Response({'error': 'Amount mismatch'}, status=status.HTTP_400_BAD_REQUEST)
 
         if tx_currency != order.currency:
             webhook_event.error_message = f'Currency mismatch: expected {order.currency}, got {tx_currency}'
-            webhook_event.success = True
             webhook_event.save()
-            order.status = 'review_required'
-            order.save(update_fields=['status', 'updated_at'])
+            if order.status != 'paid':
+                order.status = 'review_required'
+                order.save(update_fields=['status', 'updated_at'])
             logger.warning(
                 'Webhook currency mismatch for order %s: expected %s, got %s',
                 order.order_reference, order.currency, tx_currency
@@ -480,7 +488,7 @@ class SquadVerifyView(views.APIView):
             verification = verify_transaction(transaction_ref)
         except SquadError as exc:
             return Response(
-                {'error': f'Verification failed: {exc}'},
+                {'error': 'Payment verification is unavailable right now. Please try again shortly.'},
                 status=status.HTTP_502_BAD_GATEWAY,
             )
 
@@ -496,7 +504,7 @@ class SquadVerifyView(views.APIView):
             'squad_amount': tx_amount,
             'squad_currency': tx_currency,
             'order_status': order.status,
-            'amount_matches': tx_amount is None or Decimal(str(tx_amount)) == Decimal(str(order.amount)),
+            'amount_matches': amount_matches_kobo(tx_amount, order_amount_kobo(order)),
             'currency_matches': tx_currency == order.currency,
         })
 
@@ -608,14 +616,12 @@ class SecureDigitalDownloadView(views.APIView):
                                 status=status.HTTP_404_NOT_FOUND)
 
             resolved_path = os.path.realpath(target_path)
-            media_root = os.path.realpath(settings.MEDIA_ROOT)
-            if not resolved_path.startswith(media_root):
+            if not is_within_media_root(resolved_path):
                 return Response({'error': 'Access denied.'}, status=status.HTTP_403_FORBIDDEN)
 
             filename = os.path.basename(resolved_path)
             if order:
-                order.download_count += 1
-                order.save(update_fields=['download_count'])
+                PaymentOrder.objects.filter(pk=order.pk).update(download_count=F('download_count') + 1)
 
             content_type = (
                 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
@@ -629,7 +635,7 @@ class SecureDigitalDownloadView(views.APIView):
             )
         except Exception as exc:
             logger.exception('Download generation failed')
-            return Response({'error': f'Download failed: {exc}'},
+            return Response({'error': 'The download could not be prepared. Please try again.'},
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 

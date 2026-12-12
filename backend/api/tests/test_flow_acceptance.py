@@ -212,6 +212,7 @@ def test_acceptance_2_skipping_optional_items_generates_valid_report():
         assert "TODO" not in html
 
 
+@pytest.mark.django_db
 def test_acceptance_3_replay_260_blockers_shows_max_5_grouped_blockers():
     """
     Acceptance Criteria 3:

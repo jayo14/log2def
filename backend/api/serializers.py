@@ -170,9 +170,9 @@ class ReportImageSerializer(serializers.ModelSerializer):
     def get_processed_url(self, obj):
         if not obj.processed_file:
             return None
-        from .storage import get_public_url
+        from .storage import get_private_url
         try:
-            url = get_public_url(obj.processed_file.name)
+            url = get_private_url(obj.processed_file.name)
             if url:
                 return url
         except Exception:
@@ -289,11 +289,11 @@ class ReportProjectSerializer(serializers.ModelSerializer):
         if not (getattr(obj, 'is_pro', False) or self.get_is_paid(obj)):
             return None
         if hasattr(obj, 'report') and obj.report.docx_file:
-            from .storage import get_public_url
+            from .storage import get_private_url
             try:
-                return get_public_url(obj.report.docx_file.name)
+                return get_private_url(obj.report.docx_file.name)
             except Exception:
-                return obj.report.docx_file.url if hasattr(obj.report.docx_file, 'url') else None
+                return None
         return None
 
     @extend_schema_field(serializers.CharField(allow_null=True))
@@ -301,11 +301,11 @@ class ReportProjectSerializer(serializers.ModelSerializer):
         if not (getattr(obj, 'is_pro', False) or self.get_is_paid(obj)):
             return None
         if hasattr(obj, 'report') and obj.report.pdf_file:
-            from .storage import get_public_url
+            from .storage import get_private_url
             try:
-                return get_public_url(obj.report.pdf_file.name)
+                return get_private_url(obj.report.pdf_file.name)
             except Exception:
-                return obj.report.pdf_file.url if hasattr(obj.report.pdf_file, 'url') else None
+                return None
         return None
 
 
@@ -468,30 +468,24 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
     password_confirm = serializers.CharField(write_only=True, required=True)
 
     def validate(self, attrs):
-        from django.core.signing import TimestampSigner, BadSignature, SignatureExpired
         if attrs['password'] != attrs['password_confirm']:
             raise serializers.ValidationError({"password": "Password fields did not match."})
 
-        token = attrs.get('token', '').strip()
-        signer = TimestampSigner(salt='password-reset-salt')
-        try:
-            raw_data = signer.unsign(token, max_age=86400)
-            user_id, pw_prefix = raw_data.split(':', 1)
-            user = User.objects.get(pk=user_id)
-            if user.password[-16:] != pw_prefix:
-                raise serializers.ValidationError({"token": "This reset link has already been used."})
-            self.user = user
-        except SignatureExpired:
-            raise serializers.ValidationError({"token": "Password reset link has expired. Please request a new one."})
-        except (BadSignature, ValueError, User.DoesNotExist):
-            raise serializers.ValidationError({"token": "Invalid or tampered password reset token."})
-
+        from .password_reset import resolve_reset_token
+        user = resolve_reset_token(attrs.get('token', ''))
+        if user is None:
+            raise serializers.ValidationError({"token": "This reset link is invalid or has expired. Please request a new one."})
+        self.user = user
         return attrs
 
     def save(self):
         user = self.user
         user.set_password(self.validated_data['password'])
         user.save()
+        # A password reset must end every existing session.
+        from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+        for token in OutstandingToken.objects.filter(user=user):
+            BlacklistedToken.objects.get_or_create(token=token)
         return user
 
 
@@ -508,7 +502,10 @@ class PaymentOrderSerializer(serializers.ModelSerializer):
             'custom_address', 'delivery_date', 'notes',
             'created_at', 'updated_at'
         ]
-        read_only_fields = ['id', 'user', 'created_at', 'updated_at',
-                           'squad_transaction_reference', 'order_reference',
-                           'status', 'fulfilment_status', 'digital_files_unlocked',
-                           'download_count', 'webhook_received_at', 'paid_at']
+        read_only_fields = [
+            'id', 'project', 'user', 'order_type', 'amount', 'amount_kobo', 'currency',
+            'payment_method', 'transaction_reference', 'squad_transaction_reference',
+            'order_reference', 'status', 'fulfilment_status', 'digital_files_unlocked',
+            'download_count', 'squad_metadata', 'webhook_received_at', 'paid_at',
+            'callback_url', 'created_at', 'updated_at',
+        ]

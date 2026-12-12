@@ -7,6 +7,14 @@ from django.conf import settings
 class AIProviderUnavailableError(Exception):
     pass
 
+def _describe_request_error(exc: Exception) -> str:
+    """Short, secret-free description of a requests failure (no URL, no body)."""
+    response = getattr(exc, 'response', None)
+    if response is not None:
+        return f"HTTP {response.status_code}"
+    return type(exc).__name__
+
+
 def get_gemini_key() -> str:
     key = getattr(settings, 'GEMINI_API_KEY', '') or getattr(settings, 'AI_API_KEY', '')
     return key.strip() if key else ''
@@ -88,11 +96,11 @@ def generate_gemini_content(
             "parts": [{"text": system_prompt}]
         }
 
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", "x-goog-api-key": api_key}
 
     last_error = None
     for model in candidate_models:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         try:
             response = requests.post(url, headers=headers, json=payload, timeout=20)
             if response.status_code in (404, 503, 429) and model != candidate_models[-1]:
@@ -113,10 +121,10 @@ def generate_gemini_content(
                 return {"text": text, "finish_reason": candidates[0].get("finishReason", "")}
             return text
         except requests.RequestException as e:
-            last_error = e
+            last_error = _describe_request_error(e)
             continue
 
-    raise AIProviderUnavailableError(f"Gemini API request failed across models: {str(last_error)}")
+    raise AIProviderUnavailableError(f"Gemini API request failed across models: {last_error}")
 
 def generate_completion(system_prompt: str, user_prompt: str, temperature: float = 0.3, return_metadata: bool = False) -> str | dict:
     """
@@ -173,7 +181,7 @@ def generate_completion(system_prompt: str, user_prompt: str, temperature: float
             return {"text": text, "finish_reason": choice.get("finish_reason", "")}
         return text
     except Exception as e:
-        raise AIProviderUnavailableError(f"AI provider request failed: {str(e)}")
+        raise AIProviderUnavailableError(f"AI provider request failed: {_describe_request_error(e)}")
 
 def generate_vision_completion(
     prompt: str,
@@ -235,4 +243,4 @@ def generate_vision_completion(
         data = response.json()
         return data['choices'][0]['message']['content'].strip()
     except Exception as e:
-        raise AIProviderUnavailableError(f"Vision AI request failed: {str(e)}")
+        raise AIProviderUnavailableError(f"Vision AI request failed: {_describe_request_error(e)}")

@@ -40,11 +40,25 @@ urlpatterns += [
     path('media/organograms/<str:filename>', OrganogramMediaView.as_view(), name='organogram-media'),
 ]
 
-if settings.DEBUG:
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
-else:
-    from django.views.static import serve
-    from django.urls import re_path
-    urlpatterns += [
-        re_path(r'^media/(?P<path>.*)$', serve, {'document_root': settings.MEDIA_ROOT}),
-    ]
+import re as _re
+from django.http import Http404
+from django.views.static import serve as _static_serve
+
+# Only unguessable (uuid-named) uploads and public assets may be fetched without
+# authentication, because <img> tags cannot send a Bearer header. Exports and
+# guidelines have predictable names and must go through authenticated endpoints.
+_PUBLIC_MEDIA = _re.compile(
+    r'^(organograms/[\w.-]+|projects/\d+/(report-images|sources)/[0-9a-f]{32}\.\w+)$'
+)
+
+
+def public_media(request, path):
+    if not _PUBLIC_MEDIA.match(path):
+        raise Http404('Not found')
+    return _static_serve(request, path, document_root=settings.MEDIA_ROOT)
+
+
+from django.urls import re_path
+urlpatterns += [
+    re_path(r'^media/(?P<path>.*)$', public_media),
+]

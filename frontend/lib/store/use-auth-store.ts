@@ -88,10 +88,16 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 
   logout: () => {
+    void authApi.logout();
     removeAuthToken();
     if (typeof window !== 'undefined') {
       try {
         localStorage.removeItem('log2def_active_project_id');
+      } catch {}
+      // Drop anything the service worker cached for this user (shared devices).
+      try {
+        navigator.serviceWorker?.controller?.postMessage({ type: 'CLEAR_USER_CACHES' });
+        void caches?.delete('log2def-runtime-v1.0.2');
       } catch {}
     }
     set({ user: null, token: null, isLoading: false, error: null });

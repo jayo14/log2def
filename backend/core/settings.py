@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 from datetime import timedelta
 from dotenv import load_dotenv
+from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project: BASE_DIR is backend directory
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -10,34 +11,29 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / '.env')
 load_dotenv(BASE_DIR.parent / '.env')
 
-import secrets
+DEBUG = os.getenv('DJANGO_DEBUG', 'True').lower() in ('true', '1', 'yes')
 
-SECRET_KEY = os.getenv('DJANGO_SECRET_KEY')
+SECRET_KEY = os.getenv('DJANGO_SECRET_KEY', '').strip()
 if not SECRET_KEY:
-    if os.getenv('DJANGO_DEBUG', 'True').lower() in ('true', '1', 'yes'):
+    if DEBUG:
         SECRET_KEY = 'django-insecure-dev-only-local-secret-key-replace-in-env'
     else:
-        SECRET_KEY = secrets.token_urlsafe(50)
-
-DEBUG = os.getenv('DJANGO_DEBUG', 'True').lower() in ('true', '1', 'yes')
+        raise ImproperlyConfigured('DJANGO_SECRET_KEY must be set when DJANGO_DEBUG is false.')
+elif not DEBUG and 'insecure' in SECRET_KEY:
+    raise ImproperlyConfigured('DJANGO_SECRET_KEY looks like a development placeholder; set a real secret.')
 
 raw_allowed_hosts = os.getenv(
     'DJANGO_ALLOWED_HOSTS',
-    '*' if DEBUG else 'localhost,127.0.0.1,0.0.0.0,log2def.vercel.app,.vercel.app,.onrender.com,.railway.app,.fly.dev'
+    '*' if DEBUG else 'localhost,127.0.0.1'
 ).strip()
 
-if raw_allowed_hosts == '*':
+if raw_allowed_hosts == '*' and DEBUG:
     ALLOWED_HOSTS = ['*']
 else:
-    parsed_hosts = [h.strip() for h in raw_allowed_hosts.split(',') if h.strip()]
+    ALLOWED_HOSTS = [h.strip() for h in raw_allowed_hosts.split(',') if h.strip() and h.strip() != '*']
     render_host = os.getenv('RENDER_EXTERNAL_HOSTNAME')
-    if render_host and render_host not in parsed_hosts:
-        parsed_hosts.append(render_host)
-    # Ensure critical production domains are always permitted even if envvar was incomplete
-    for default_domain in ['.vercel.app', 'log2def.vercel.app', '.onrender.com', 'localhost', '127.0.0.1', '0.0.0.0', 'testserver']:
-        if default_domain not in parsed_hosts:
-            parsed_hosts.append(default_domain)
-    ALLOWED_HOSTS = parsed_hosts
+    if render_host and render_host not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(render_host)
 
 
 INSTALLED_APPS = [
@@ -51,6 +47,7 @@ INSTALLED_APPS = [
     'corsheaders',
     'rest_framework',
     'rest_framework_simplejwt',
+    'rest_framework_simplejwt.token_blacklist',
     'drf_spectacular',
     # Local apps
     'api',
@@ -188,7 +185,10 @@ USE_TZ = True
 
 STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
-STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
+STORAGES = {
+    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage'},
+}
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
@@ -226,9 +226,9 @@ REST_FRAMEWORK = {
 
 
 # --- File Upload & Streaming Configuration (supports 500MB+ files) ---
-DATA_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024 * 1024  # 1 GB
+DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024    # 10 MB for non-file request bodies
 FILE_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024    # 10 MB in RAM, larger streams to disk
-DATA_UPLOAD_MAX_NUMBER_FIELDS = 10000
+DATA_UPLOAD_MAX_NUMBER_FIELDS = 1000
 FILE_UPLOAD_PERMISSIONS = 0o644
 
 # Spectacular OpenAPI / Swagger Settings
@@ -250,21 +250,30 @@ SPECTACULAR_SETTINGS = {
 
 # SimpleJWT Settings
 SIMPLE_JWT = {
-    'ACCESS_TOKEN_LIFETIME': timedelta(days=7),
-    'REFRESH_TOKEN_LIFETIME': timedelta(days=30),
-    'ROTATE_REFRESH_TOKENS': False,
+    'ACCESS_TOKEN_LIFETIME': timedelta(minutes=int(os.getenv('JWT_ACCESS_MINUTES', '30'))),
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=int(os.getenv('JWT_REFRESH_DAYS', '14'))),
+    'ROTATE_REFRESH_TOKENS': True,
+    'BLACKLIST_AFTER_ROTATION': True,
     'ALGORITHM': 'HS256',
     'SIGNING_KEY': SECRET_KEY,
     'AUTH_HEADER_TYPES': ('Bearer',),
 }
 
 # CORS Configuration
-CORS_ALLOW_ALL_ORIGINS = True
-CORS_ALLOW_CREDENTIALS = True
+# Auth uses a Bearer header (no cookies), so credentialed CORS is not needed.
+def _env_list(name):
+    return [v.strip() for v in os.getenv(name, '').split(',') if v.strip()]
+
+
+CORS_ALLOW_ALL_ORIGINS = os.getenv('CORS_ALLOW_ALL_ORIGINS', 'False').lower() in ('true', '1', 'yes')
+CORS_ALLOW_CREDENTIALS = False
+CORS_ALLOWED_ORIGINS = _env_list('CORS_ALLOWED_ORIGINS') or [
+    os.getenv('FRONTEND_URL', 'http://localhost:3000').strip().rstrip('/'),
+]
 CORS_ALLOWED_ORIGIN_REGEXES = [
     r"^http://localhost:\d+$",
     r"^http://127\.0\.0\.1:\d+$",
-]
+] if DEBUG else []
 
 # AI Provider Configuration
 AI_PROVIDER = os.getenv('AI_PROVIDER', 'gemini')
@@ -281,13 +290,18 @@ import shutil
 LIBREOFFICE_PATH = os.getenv('LIBREOFFICE_PATH') or shutil.which('libreoffice') or '/usr/bin/libreoffice'
 TESSERACT_CMD = os.getenv('TESSERACT_CMD') or shutil.which('tesseract') or '/usr/bin/tesseract'
 
-# File Upload Limits (15MB)
-MAX_UPLOAD_SIZE_BYTES = 15 * 1024 * 1024
+# File Upload Limits (per file; override with MAX_UPLOAD_MB)
+MAX_UPLOAD_SIZE_BYTES = int(os.getenv('MAX_UPLOAD_MB', '25')) * 1024 * 1024
+# Decompressed-size / entry-count caps for DOCX (zip) uploads
+MAX_DOCX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
+MAX_DOCX_ENTRIES = 2000
+# Reject decompression-bomb images (Pillow raises above 2x this many pixels)
+MAX_IMAGE_PIXELS = 50_000_000
 
 # Reverse Proxy & Cloud Deployment Headers (Render, Railway, Fly, Heroku, AWS)
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
-USE_X_FORWARDED_HOST = True
-USE_X_FORWARDED_PORT = True
+USE_X_FORWARDED_HOST = os.getenv('USE_X_FORWARDED_HOST', 'False').lower() in ('true', '1', 'yes')
+USE_X_FORWARDED_PORT = USE_X_FORWARDED_HOST
 
 CSRF_TRUSTED_ORIGINS_RAW = os.getenv('CSRF_TRUSTED_ORIGINS', '')
 if CSRF_TRUSTED_ORIGINS_RAW:
@@ -306,23 +320,23 @@ else:
     ]
 
 # Security Hardening & Headers
-SECURE_BROWSER_XSS_FILTER = True
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = 'DENY'
 
 if not DEBUG:
     CSRF_COOKIE_SECURE = True
     SESSION_COOKIE_SECURE = True
-    SECURE_SSL_REDIRECT = os.getenv('DJANGO_SECURE_SSL_REDIRECT', 'False').lower() in ('true', '1')
-    if 'insecure' in SECRET_KEY:
-        SECRET_KEY = secrets.token_urlsafe(50)
+    SECURE_SSL_REDIRECT = os.getenv('DJANGO_SECURE_SSL_REDIRECT', 'True').lower() in ('true', '1')
+    # Start low; raise (and add INCLUDE_SUBDOMAINS/PRELOAD) once HTTPS is confirmed everywhere.
+    SECURE_HSTS_SECONDS = int(os.getenv('DJANGO_HSTS_SECONDS', '3600'))
+    SECURE_REFERRER_POLICY = 'same-origin'
 
 # Object Storage (S3-compatible: Rumpty Cloud / Neon / AWS) Configuration
 AWS_ENDPOINT_URL_S3 = os.getenv('AWS_ENDPOINT_URL_S3', '').strip()
 AWS_ACCESS_KEY_ID = os.getenv('AWS_ACCESS_KEY_ID', '').strip()
 AWS_SECRET_ACCESS_KEY = os.getenv('AWS_SECRET_ACCESS_KEY', '').strip()
 AWS_REGION = os.getenv('AWS_REGION', 'olas-closet').strip()
-S3_BUCKET = os.getenv('S3_BUCKET', 'assets-mika-01a0f86f-84afac').strip()
+S3_BUCKET = os.getenv('S3_BUCKET', '').strip()
 S3_PUBLIC_URL = os.getenv('S3_PUBLIC_URL', '').strip()
 
 # --- Squad Payment Gateway Configuration ---
@@ -336,3 +350,20 @@ TELEGRAM_BOT_TOKEN = os.getenv('TELEGRAM_BOT_TOKEN', '').strip()
 TELEGRAM_CHAT_ID = os.getenv('TELEGRAM_CHAT_ID', '').strip()
 
 
+
+# --- Email (password reset) ---
+# Set RESEND_API_KEY to send through Resend's HTTPS API (Render's free tier blocks SMTP).
+# DEFAULT_FROM_EMAIL must use a domain verified in Resend.
+RESEND_API_KEY = os.getenv('RESEND_API_KEY', '').strip()
+EMAIL_BACKEND = os.getenv(
+    'EMAIL_BACKEND',
+    'api.email_backends.ResendEmailBackend' if RESEND_API_KEY else 'django.core.mail.backends.console.EmailBackend',
+)
+DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'Log2Def <onboarding@resend.dev>')
+
+# --- Background jobs (RQ on an external Redis) ---
+# With REDIS_URL set, OCR and exports run on separate `manage.py run_worker` processes.
+# Without it the web process falls back to in-process threads (development / single-box).
+REDIS_URL = os.getenv('REDIS_URL', '').strip()
+RQ_QUEUE_NAME = os.getenv('RQ_QUEUE_NAME', 'log2def')
+RQ_JOB_TIMEOUT = int(os.getenv('RQ_JOB_TIMEOUT', '900'))

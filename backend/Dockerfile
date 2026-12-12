@@ -37,7 +37,12 @@ COPY . /app/
 
 # Make entrypoint script executable and ensure runtime folders exist
 RUN chmod +x /app/entrypoint.sh && \
-    mkdir -p /app/staticfiles /app/media
+    mkdir -p /app/staticfiles /app/media && \
+    useradd --create-home --uid 1001 app && \
+    chown -R app:app /app
+
+# Run as an unprivileged user
+USER app
 
 EXPOSE ${PORT}
 

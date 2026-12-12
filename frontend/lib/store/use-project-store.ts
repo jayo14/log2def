@@ -52,7 +52,6 @@ export interface ProjectState {
   // Payment orders
   payments: any[];
   fetchPayments: (projectId: number | string) => Promise<any[]>;
-  recordPayment: (projectId: number | string, data: any) => Promise<any>;
   initiateSquadPayment: (projectId: number | string, data: any) => Promise<any>;
   verifySquadPayment: (projectId: number | string, transactionRef: string) => Promise<any>;
 
@@ -527,17 +526,6 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     } catch (err: any) {
       console.warn('Failed to load payments:', err);
       return [];
-    }
-  },
-
-  recordPayment: async (projectId: number | string, data: any) => {
-    try {
-      const created = await projectsApi.createPayment(projectId, data);
-      set((state) => ({ payments: [created, ...state.payments] }));
-      return created;
-    } catch (err: any) {
-      set({ error: err.message || 'Failed to record payment' });
-      throw err;
     }
   },
 

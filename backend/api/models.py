@@ -696,3 +696,30 @@ def validate_report_paragraph_facts_isolation(sender, instance, action, pk_set, 
             foreign_ids = list(foreign_facts.values_list("id", flat=True))
             raise ValidationError(f"ReportParagraph cannot cite Facts belonging to another project or user. Foreign Fact IDs: {foreign_ids}")
 
+
+class ExportJob(models.Model):
+    """Durable state of an asynchronous PDF/DOCX export (shared by web and worker processes)."""
+    STATUS_CHOICES = [
+        ('queued', 'Queued'),
+        ('processing', 'Processing'),
+        ('ready', 'Ready'),
+        ('failed', 'Failed'),
+    ]
+    ACTIVE_STATUSES = ('queued', 'processing')
+
+    project = models.ForeignKey(ReportProject, on_delete=models.CASCADE, related_name='export_jobs')
+    fmt = models.CharField(max_length=8)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default='queued')
+    progress_percent = models.PositiveSmallIntegerField(default=0)
+    error = models.TextField(blank=True, default='')
+    quality_gate = models.JSONField(null=True, blank=True)
+    result_path = models.CharField(max_length=512, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        indexes = [models.Index(fields=['project', 'fmt', '-created_at'])]
+
+    def __str__(self):
+        return f"ExportJob<{self.project_id}:{self.fmt}:{self.status}>"

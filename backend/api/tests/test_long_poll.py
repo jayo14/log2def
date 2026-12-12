@@ -104,3 +104,8 @@ def test_project_long_poll_detects_document_change():
         assert data['docs']['processed'] == 1
     finally:
         user.delete()
+
+
+def test_long_poll_hold_is_capped():
+    from api import views
+    assert views.LONG_POLL_MAX_SECONDS <= 10

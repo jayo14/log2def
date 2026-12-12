@@ -1,6 +1,6 @@
 // Log2Def Progressive Web App Service Worker
-// Version: 1.0.1
-const CACHE_VERSION = 'v1.0.1';
+// Version: 1.0.2
+const CACHE_VERSION = 'v1.0.2';
 const STATIC_CACHE_NAME = `log2def-static-${CACHE_VERSION}`;
 const RUNTIME_CACHE_NAME = `log2def-runtime-${CACHE_VERSION}`;
 const IMAGE_CACHE_NAME = `log2def-images-${CACHE_VERSION}`;
@@ -83,19 +83,9 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(request)
         .then((networkResponse) => {
-          if (networkResponse && networkResponse.status === 200) {
-            const responseClone = networkResponse.clone();
-            caches.open(RUNTIME_CACHE_NAME).then((cache) => {
-              cache.put(request, responseClone);
-            });
-          }
           return networkResponse;
         })
         .catch(async () => {
-          const cachedResponse = await caches.match(request);
-          if (cachedResponse) {
-            return cachedResponse;
-          }
           const offlinePage = await caches.match('/offline.html');
           return offlinePage || new Response('Offline', { status: 503, statusText: 'Service Unavailable' });
         })
@@ -135,30 +125,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // C. API requests: Network-First with cache fallback for offline readiness
+  // C. API requests: never cached. Responses are per-user and contain signed download links.
   if (url.pathname.includes('/api/')) {
-    event.respondWith(
-      fetch(request)
-        .then((networkResponse) => {
-          if (networkResponse && networkResponse.status === 200) {
-            const responseClone = networkResponse.clone();
-            caches.open(RUNTIME_CACHE_NAME).then((cache) => {
-              cache.put(request, responseClone);
-            });
-          }
-          return networkResponse;
-        })
-        .catch(async () => {
-          const cachedResponse = await caches.match(request);
-          if (cachedResponse) {
-            return cachedResponse;
-          }
-          return new Response(JSON.stringify({ error: 'Network offline. Using cached data when available.' }), {
-            status: 503,
-            headers: { 'Content-Type': 'application/json' },
-          });
-        })
-    );
     return;
   }
 
@@ -197,6 +165,9 @@ self.addEventListener('fetch', (event) => {
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();
+  }
+  if (event.data && event.data.type === 'CLEAR_USER_CACHES') {
+    event.waitUntil(caches.delete(RUNTIME_CACHE_NAME));
   }
 });
 

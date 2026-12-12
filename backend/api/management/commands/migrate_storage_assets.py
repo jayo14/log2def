@@ -19,17 +19,17 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument(
             '--source-endpoint',
-            default=os.getenv('NEON_S3_ENDPOINT', 'https://br-round-flower-b9xk5fgf.storage.c-7.eu-central-1.aws.neon.tech'),
+            default=os.getenv('NEON_S3_ENDPOINT', ''),
             help='Source S3 endpoint URL (Neon storage).',
         )
         parser.add_argument(
             '--source-access-key',
-            default=os.getenv('NEON_S3_ACCESS_KEY', 'nak_live_c1e62df314084e3eaf932d3c2337f217'),
+            default=os.getenv('NEON_S3_ACCESS_KEY', ''),
             help='Source S3 Access Key ID.',
         )
         parser.add_argument(
             '--source-secret-key',
-            default=os.getenv('NEON_S3_SECRET_KEY', 'nsk_live_62e7a217b6daacfc40e0fc855f570f472d7470a43e70e1aae457abe28e27ddac'),
+            default=os.getenv('NEON_S3_SECRET_KEY', ''),
             help='Source S3 Secret Access Key.',
         )
         parser.add_argument(

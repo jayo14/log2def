@@ -166,6 +166,27 @@ def verify_transaction(transaction_reference: str) -> Dict[str, Any]:
     return data
 
 
+# --- Amount handling ---
+# Squad reports and expects amounts as integer kobo (e.g. 200000 for NGN 2,000).
+
+def order_amount_kobo(order) -> int:
+    """Expected charge in kobo, falling back to the naira amount for legacy rows."""
+    from decimal import Decimal
+    return int(order.amount_kobo) or int(Decimal(str(order.amount)) * 100)
+
+
+def amount_matches_kobo(raw_amount, expected_kobo: int) -> bool:
+    """Exact integer comparison in kobo. Missing or malformed amounts never match."""
+    from decimal import Decimal, InvalidOperation
+    if raw_amount is None or isinstance(raw_amount, bool):
+        return False
+    try:
+        value = Decimal(str(raw_amount).strip())
+    except (InvalidOperation, ValueError):
+        return False
+    return value == int(expected_kobo)
+
+
 # --- Webhook Signature Verification ---
 
 def verify_webhook_signature(raw_body: bytes, signature_header: str) -> bool:

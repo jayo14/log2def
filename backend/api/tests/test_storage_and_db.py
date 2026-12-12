@@ -152,3 +152,21 @@ class StorageAndDatabaseTests(TestCase):
         finally:
             if os.path.exists(dump_path):
                 os.remove(dump_path)
+
+
+class PrivateUrlTests(__import__('django.test', fromlist=['SimpleTestCase']).SimpleTestCase):
+    def test_private_url_is_presigned_and_never_public(self):
+        from unittest import mock
+        from django.test import override_settings
+        from api import storage
+        fake = mock.Mock()
+        fake.generate_presigned_url.return_value = 'https://s3/presigned?sig=1'
+        with override_settings(S3_PUBLIC_URL='https://public.example/bucket'), \
+                mock.patch.object(storage, 'get_s3_client', return_value=fake):
+            self.assertEqual(storage.get_private_url('projects/1/exports/a.pdf'), 'https://s3/presigned?sig=1')
+            self.assertEqual(fake.generate_presigned_url.call_args.kwargs['ExpiresIn'], 900)
+            fake.generate_presigned_url.side_effect = RuntimeError('boom')
+            self.assertIsNone(storage.get_private_url('projects/1/exports/a.pdf'))
+        with override_settings(S3_PUBLIC_URL='https://public.example/bucket'), \
+                mock.patch.object(storage, 'get_s3_client', return_value=None):
+            self.assertIsNone(storage.get_private_url('projects/1/exports/a.pdf'))

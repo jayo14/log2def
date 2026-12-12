@@ -1,6 +1,8 @@
 import os
 import re
 import json
+import time
+import logging
 import shutil
 import subprocess
 from datetime import datetime
@@ -12,6 +14,8 @@ from .models import SourceDocument, ExtractedPage, LogbookEntry
 from .ai_provider import is_ai_available, generate_vision_completion, AIProviderUnavailableError
 from .page_classifier import classify_page
 from .privacy_guard import sanitize_privacy_identifiers
+
+logger = logging.getLogger(__name__)
 
 
 def detect_low_confidence_segments(text: str, base_confidence: float = 0.90) -> list:
