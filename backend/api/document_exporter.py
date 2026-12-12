@@ -13,7 +13,7 @@ from docx import Document
 
 logger = logging.getLogger(__name__)
 from docx.shared import Inches, Pt, RGBColor, Cm
-from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT, WD_TAB_LEADER
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
@@ -101,7 +101,7 @@ class SimpleHTMLDocxParser(HTMLParser):
         elif tag in ['h3', 'h4']:
             compact = self.compact_cover and self.default_align == WD_ALIGN_PARAGRAPH.CENTER
             if not compact:
-                self.current_p = self.doc.add_paragraph(style='Heading 2')
+                self.current_p = self.doc.add_paragraph(style='Heading 3')
             else:
                 self.current_p = self.doc.add_paragraph()
             self.current_p.paragraph_format.line_spacing = 1.15 if compact else 1.5
@@ -410,15 +410,21 @@ class SimpleHTMLDocxParser(HTMLParser):
                         tblPr = tbl._tbl.tblPr
                         borders = parse_xml(
                             f'<w:tblBorders {nsdecls("w")}>'
-                            f'<w:top w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/>'
-                            f'<w:bottom w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/>'
-                            f'<w:left w:val="none"/>'
-                            f'<w:right w:val="none"/>'
-                            f'<w:insideH w:val="single" w:sz="4" w:space="0" w:color="CCCCCC"/>'
-                            f'<w:insideV w:val="none"/>'
+                            f'<w:top w:val="single" w:sz="6" w:space="0" w:color="000000"/>'
+                            f'<w:bottom w:val="single" w:sz="6" w:space="0" w:color="000000"/>'
+                            f'<w:left w:val="single" w:sz="4" w:space="0" w:color="808080"/>'
+                            f'<w:right w:val="single" w:sz="4" w:space="0" w:color="808080"/>'
+                            f'<w:insideH w:val="single" w:sz="4" w:space="0" w:color="808080"/>'
+                            f'<w:insideV w:val="single" w:sz="4" w:space="0" w:color="808080"/>'
                             f'</w:tblBorders>'
                         )
                         tblPr.append(borders)
+                        for r_idx, tr in enumerate(tbl.rows):
+                            tr_pr = tr._tr.get_or_add_trPr()
+                            tr_pr.append(parse_xml('<w:cantSplit %s/>' % nsdecls('w')))
+                            if r_idx == 0 and num_rows > 1:
+                                # Header row repeats on every page the table spans.
+                                tr_pr.append(parse_xml('<w:tblHeader %s/>' % nsdecls('w')))
                         for r_idx, row_data in enumerate(self.table_rows):
                             for c_idx, cell_data in enumerate(row_data):
                                 if c_idx < num_cols:
@@ -431,6 +437,8 @@ class SimpleHTMLDocxParser(HTMLParser):
                                     run.font.size = Pt(10)
                                     if r_idx == 0:
                                         run.bold = True
+                                        cell._tc.get_or_add_tcPr().append(parse_xml(
+                                            '<w:shd %s w:val="clear" w:color="auto" w:fill="E7E6E6"/>' % nsdecls('w')))
                         p_spacer = self.doc.add_paragraph()
                         p_spacer.paragraph_format.space_before = Pt(4)
                         p_spacer.paragraph_format.space_after = Pt(4)
@@ -516,121 +524,219 @@ def add_footer_page_number(section, fmt="decimal", start=None, label: str = ""):
     run = footer_p.add_run(label)
     run.font.name = 'Times New Roman'
     run.font.size = Pt(10)
-    fldSimple = parse_xml(r'<w:fldSimple %s w:instr="PAGE"/>' % nsdecls('w'))
-    run._r.append(fldSimple)
+    # w:fldSimple is a paragraph-level element. Nesting it inside a run is invalid
+    # OOXML and made Word/LibreOffice drop the page number entirely.
+    fld_simple = parse_xml(
+        '<w:fldSimple %s w:instr="PAGE"><w:r><w:rPr>'
+        '<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/>'
+        '<w:sz w:val="20"/></w:rPr><w:t>1</w:t></w:r></w:fldSimple>' % nsdecls('w')
+    )
+    footer_p._p.append(fld_simple)
 
 
-def render_table_of_contents_section(doc, prelim_sections: list, body_sections: list, v2: bool = False):
+def _content_has_heading(content: str, title: str) -> bool:
+    """True when the section HTML already opens with its own title."""
+    plain = re.sub(r"<[^>]+>", " ", content or "")
+    return _normalise(title) in _normalise(plain)[:200]
+
+
+def to_roman(number: int) -> str:
+    """Lowercase roman numeral for front-matter page labels."""
+    numerals = [(1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"),
+                (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")]
+    out, n = "", max(int(number), 1)
+    for value, symbol in numerals:
+        while n >= value:
+            out += symbol
+            n -= value
+    return out
+
+
+_V2_CHAPTER_TITLES = {
+    1: "CHAPTER ONE\nINTRODUCTION",
+    2: "CHAPTER TWO\nBRIEF HISTORY AND ORGANISATIONAL STRUCTURE",
+    3: "CHAPTER THREE\nACTIVITIES AND EXPERIENCE DURING SIWES",
+    4: "CHAPTER FOUR\nSUMMARY, CONCLUSION AND RECOMMENDATIONS",
+    5: "REFERENCES",
+    6: "APPENDICES",
+}
+_V1_CHAPTER_TITLES = {
+    1: "CHAPTER ONE\nINTRODUCTION",
+    2: "CHAPTER TWO\nORGANIZATION PROFILE",
+    3: "CHAPTER THREE\nTRAINING ACTIVITIES AND TECHNICAL EXPERIENCE",
+    4: "CHAPTER FOUR\nSKILLS ACQUIRED, CHALLENGES AND SOLUTIONS",
+    5: "CHAPTER FIVE\nCONCLUSION AND RECOMMENDATIONS",
+    6: "REFERENCES AND APPENDICES",
+}
+
+
+def chapter_heading_text(section, v2: bool) -> str:
+    """Heading shown at the top of a chapter (before its first section)."""
+    number = section.chapter_number
+    if v2:
+        return _V2_CHAPTER_TITLES.get(number, f"CHAPTER {number}")
+    return getattr(section, "chapter_title", "") or _V1_CHAPTER_TITLES.get(number, f"CHAPTER {number}")
+
+
+def build_toc_entries(prelim_sections: list, body_sections: list, v2: bool = False) -> list:
     """
-    Generates a realistic Table of Contents with dot leaders and exact page numbers,
-    along with Word's native TOC XML instruction.
+    Builds the table of contents from the sections that are really exported, in
+    document order. Each entry is a dict: label, level (0 chapter / 1 section),
+    search (text used to locate the heading in the rendered PDF) and prelim flag.
+    Nothing here is hard coded, so the TOC can never list a section that is
+    absent from the document.
+    """
+    entries = []
+    for sec in prelim_sections:
+        entries.append({
+            "label": sec.title, "level": 0, "search": sec.title, "prelim": True,
+            "key": sec.section_key,
+        })
+    current = None
+    for sec in body_sections:
+        if sec.chapter_number != current:
+            current = sec.chapter_number
+            heading = chapter_heading_text(sec, v2)
+            entries.append({
+                "label": " ".join(heading.split()),
+                "level": 0, "search": heading.split("\n")[0], "prelim": False,
+                "key": f"chapter-{current}",
+            })
+        if sec.section_key not in ("references", "appendices"):
+            entries.append({
+                "label": sec.title, "level": 1, "search": sec.title, "prelim": False,
+                "key": sec.section_key,
+            })
+    return entries
+
+
+def _toc_label(entry: dict) -> str:
+    label = entry["label"]
+    parts = label.split(" ", 2)
+    # "CHAPTER ONE INTRODUCTION" -> "CHAPTER ONE: INTRODUCTION"
+    if entry["key"].startswith("chapter-") and len(parts) == 3 and parts[0] == "CHAPTER":
+        return f"{parts[0]} {parts[1]}: {parts[2]}"
+    return label
+
+
+def render_table_of_contents_section(doc, entries: list, pages: list | None = None, v2: bool = False):
+    """
+    Renders the table of contents as one real Word TOC field whose cached result
+    is built from the actual headings. Page numbers come from a measured render
+    (``pages``), entries use a right-aligned dot-leader tab stop, and Word can
+    still refresh the whole field (F9) because chapter and section headings use
+    the built-in Heading styles.
     """
     p_header = doc.add_paragraph()
     p_header.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p_header.paragraph_format.space_before = Pt(12)
     p_header.paragraph_format.space_after = Pt(18)
+    p_header.paragraph_format.keep_with_next = True
     r_head = p_header.add_run("TABLE OF CONTENTS")
     r_head.bold = True
     r_head.font.name = 'Times New Roman'
     r_head.font.size = Pt(14)
 
-    # Word XML field for dynamic updates
-    fld_p = doc.add_paragraph()
-    fld_p.paragraph_format.space_after = Pt(6)
-    r_fld = fld_p.add_run()
-    r_fld._r.append(parse_xml(r'<w:fldSimple %s w:instr="TOC \o &quot;1-3&quot; \h \z \u"/>' % nsdecls('w')))
-
-    # Add realistic pre-rendered TOC entry items with dot leaders and page numbers
-    if v2:
-        toc_entries = [
-            ("Title Page", "i", False),
-            ("Certification", "ii", False),
-            ("Dedication", "iii", False),
-            ("Acknowledgement", "iv", False),
-            ("Table of Contents", "v", False),
-            ("CHAPTER ONE: INTRODUCTION", "1", True),
-            ("  1.1 Background of SIWES", "1", False),
-            ("  1.2 Objectives of SIWES", "1", False),
-            ("  1.3 Importance of SIWES", "1", False),
-            ("  1.4 Scope of the Training", "2", False),
-            ("  1.5 Duration of the Training", "2", False),
-            ("CHAPTER TWO: BRIEF HISTORY AND ORGANISATIONAL STRUCTURE", "3", True),
-            ("  2.1 Brief History of the Organisation", "3", False),
-            ("  2.2 Objectives of the Organisation", "3", False),
-            ("  2.3 Organisational Structure", "3", False),
-            ("  2.4 Organogram of the Organisation", "3", False),
-            ("CHAPTER THREE: ACTIVITIES AND EXPERIENCE DURING SIWES", "5", True),
-            ("  3.1 Duties and Responsibilities", "5", False),
-            ("  3.2 Activities Performed", "5", False),
-            ("  3.3 Skills Acquired and Practical Experience", "8", False),
-            ("  3.4 Equipment/Tools Used", "9", False),
-            ("  3.5 Challenges Encountered", "9", False),
-            ("  3.6 Solutions to Challenges Encountered", "10", False),
-            ("CHAPTER FOUR: SUMMARY, CONCLUSION AND RECOMMENDATIONS", "11", True),
-            ("  4.1 Summary", "11", False),
-            ("  4.2 Conclusion", "11", False),
-            ("  4.3 Recommendations", "11", False),
-            ("REFERENCES", "12", True),
-        ]
-    else:
-        toc_entries = [
-        ("Title Page", "ii", False),
-        ("Declaration", "iii", False),
-        ("Certification & Approval", "iv", False),
-        ("Dedication", "v", False),
-        ("Acknowledgements", "vi", False),
-        ("Abstract / Executive Summary", "vii", False),
-        ("Table of Contents", "viii", False),
-        ("CHAPTER ONE: INTRODUCTION", "1", True),
-        ("  1.1 Background to SIWES", "1", False),
-        ("  1.2 Objectives of Industrial Training", "2", False),
-        ("  1.3 Scope and Significance of the Scheme", "2", False),
-        ("CHAPTER TWO: ORGANIZATION PROFILE", "3", True),
-        ("  2.1 Company Background and Overview", "3", False),
-        ("  2.2 Organizational Structure & Key Operations", "4", False),
-        ("  2.3 Department of Placement and Responsibilities", "4", False),
-        ("CHAPTER THREE: TRAINING ACTIVITIES & TECHNICAL EXPERIENCE", "5", True),
-        ("  3.1 Training Environment & Workflow", "5", False),
-        ("  3.2 Tools, Technologies & Equipment Used", "5", False),
-        ("  3.3 Weekly Chronological Summary of Activities", "6", False),
-        ("  3.4 Detailed Technical Procedures and Tasks", "7", False),
-        ("  3.5 Specific Projects Undertaken", "8", False),
-        ("CHAPTER FOUR: SKILLS ACQUIRED, CHALLENGES AND SOLUTIONS", "9", True),
-        ("  4.1 Skills and Knowledge Acquired", "9", False),
-        ("  4.2 Challenges and Problems Encountered", "10", False),
-        ("  4.3 Solutions Attempted and Troubleshooting Strategies", "10", False),
-        ("  4.4 Professional Lessons Learned", "11", False),
-        ("CHAPTER FIVE: CONCLUSION AND RECOMMENDATIONS", "12", True),
-        ("  5.1 Summary of Training Experience", "12", False),
-        ("  5.2 Assessment of SIWES Objectives Realization", "12", False),
-        ("  5.3 Recommendations", "13", False),
-        ("REFERENCES AND APPENDICES", "14", True),
-    ]
-
-    for title, page_str, is_major in toc_entries:
+    sec = doc.sections[-1]
+    text_width = sec.page_width - sec.left_margin - sec.right_margin
+    pages = pages or []
+    last = len(entries) - 1
+    for idx, entry in enumerate(entries):
         p = doc.add_paragraph()
-        p.paragraph_format.line_spacing = 1.15
-        p.paragraph_format.space_before = Pt(3 if is_major else 1)
-        p.paragraph_format.space_after = Pt(2)
+        pf = p.paragraph_format
+        pf.line_spacing = 1.15
+        pf.space_before = Pt(6 if entry["level"] == 0 and idx else 1)
+        pf.space_after = Pt(2)
+        pf.left_indent = Inches(0.3 * entry["level"])
+        pf.right_indent = Inches(0.45)
+        pf.first_line_indent = Inches(0)
+        pf.keep_together = True
+        # The tab stop sits at the right margin, past the right indent, so long
+        # titles wrap before reaching the page-number column.
+        pf.tab_stops.add_tab_stop(text_width, WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
+        if idx == 0:
+            begin = p.add_run()
+            begin._r.append(parse_xml('<w:fldChar %s w:fldCharType="begin"/>' % nsdecls('w')))
+            instr = p.add_run()
+            instr._r.append(parse_xml('<w:instrText %s xml:space="preserve"> TOC \\o "1-2" \\h \\z \\u </w:instrText>' % nsdecls('w')))
+            sep = p.add_run()
+            sep._r.append(parse_xml('<w:fldChar %s w:fldCharType="separate"/>' % nsdecls('w')))
+        title = p.add_run(_toc_label(entry))
+        title.font.name = 'Times New Roman'
+        title.font.size = Pt(12 if entry["level"] == 0 else 11)
+        title.bold = entry["level"] == 0
+        page_text = pages[idx] if idx < len(pages) and pages[idx] else ""
+        if page_text:
+            tab = p.add_run("\t")
+            tab.font.name = 'Times New Roman'
+            num = p.add_run(page_text)
+            num.font.name = 'Times New Roman'
+            num.font.size = Pt(12 if entry["level"] == 0 else 11)
+            num.bold = entry["level"] == 0
+        if idx == last:
+            end = p.add_run()
+            end._r.append(parse_xml('<w:fldChar %s w:fldCharType="end"/>' % nsdecls('w')))
 
-        # Tab stop for dot leader
-        r_title = p.add_run(title)
-        r_title.font.name = 'Times New Roman'
-        r_title.font.size = Pt(11)
-        r_title.bold = is_major
 
-        # Fill dots
-        dot_count = max(4, 75 - len(title) - len(page_str))
-        dots = " " + ("." * dot_count) + " "
-        r_dots = p.add_run(dots)
-        r_dots.font.name = 'Times New Roman'
-        r_dots.font.size = Pt(9)
-        r_dots.font.color.rgb = RGBColor(0x88, 0x88, 0x88)
+def _normalise(text: str) -> str:
+    return " ".join((text or "").casefold().split())
 
-        r_page = p.add_run(page_str)
-        r_page.font.name = 'Times New Roman'
-        r_page.font.size = Pt(11)
-        r_page.bold = is_major
+
+def measure_toc_pages(pdf_path: str, entries: list) -> list:
+    """
+    Finds the printed page label (roman for front matter, arabic for the body)
+    of every TOC entry by locating its heading in the rendered PDF. Returns a
+    list aligned with ``entries``; an entry that cannot be found gets "".
+    """
+    try:
+        import pymupdf as fitz
+    except ImportError:  # pragma: no cover - older PyMuPDF
+        import fitz  # type: ignore
+    with fitz.open(pdf_path) as pdf:
+        texts = [_normalise(page.get_text()) for page in pdf]
+    if not entries or not texts:
+        return []
+
+    toc_first = next((i for i, t in enumerate(texts) if "table of contents" in t and "....." in t), None)
+    if toc_first is None:
+        toc_first = next((i for i, t in enumerate(texts) if "table of contents" in t), 0)
+    toc_last = toc_first
+    while toc_last + 1 < len(texts) and texts[toc_last + 1].count(".....") >= 3:
+        toc_last += 1
+
+    physical = []
+    cursor = 0
+    for entry in entries:
+        needle = _normalise(entry["search"])
+        start = cursor
+        if not entry["prelim"]:
+            start = max(cursor, toc_last + 1)
+        found = None
+        for page_index in range(start, len(texts)):
+            if entry["prelim"] and entry["key"] == "table_of_contents":
+                found = toc_first
+                break
+            if page_index in range(toc_first, toc_last + 1):
+                continue
+            if needle and needle in texts[page_index]:
+                found = page_index
+                break
+        physical.append(found)
+        if found is not None:
+            cursor = found
+
+    body_first = next((p for e, p in zip(entries, physical) if not e["prelim"] and p is not None), None)
+    labels = []
+    for entry, page_index in zip(entries, physical):
+        if page_index is None:
+            labels.append("")
+        elif entry["prelim"]:
+            labels.append(to_roman(page_index + 1))
+        elif body_first is not None:
+            labels.append(str(page_index - body_first + 1))
+        else:
+            labels.append("")
+    return labels
 
 
 def document_node_to_html(node: dict) -> str:
@@ -718,7 +824,7 @@ def get_export_filename(project, fmt: str) -> str:
     return f"{base}.{fmt.lower().lstrip('.')}"
 
 
-def generate_docx_report(report: Report, enforce_quality: bool = True) -> str:
+def generate_docx_report(report: Report, enforce_quality: bool = True, toc_pages: list | None = None) -> str:
     """
     Builds a professional, properly formatted A4 Word document for the SIWES report.
     Adheres strictly to LASUSTECH formatting requirements:
@@ -749,12 +855,25 @@ def generate_docx_report(report: Report, enforce_quality: bool = True) -> str:
     normal_style.font.name = 'Times New Roman'
     normal_style.font.size = Pt(12)
     normal_style.font.color.rgb = RGBColor(0x11, 0x18, 0x27)
-    if is_v2:
-        for style_name in ("Heading 1", "Heading 2", "Heading 3"):
-            heading_style = doc.styles[style_name]
-            heading_style.font.name = "Times New Roman"
-            heading_style.font.size = Pt(14 if style_name == "Heading 1" else 12)
-            heading_style.font.bold = True
+    # Real heading styles in every template: Word's navigation pane, the TOC
+    # field and screen readers all depend on them. Colours are forced to black
+    # so a printed copy never shows Word's default blue headings.
+    for style_name in ("Heading 1", "Heading 2", "Heading 3"):
+        heading_style = doc.styles[style_name]
+        heading_style.font.name = "Times New Roman"
+        heading_style.font.size = Pt(14 if style_name == "Heading 1" else 12)
+        heading_style.font.bold = True
+        heading_style.font.italic = False
+        heading_style.font.color.rgb = RGBColor(0, 0, 0)
+        heading_style.paragraph_format.keep_with_next = True
+        heading_style.paragraph_format.keep_together = True
+        r_fonts = heading_style.element.get_or_add_rPr().get_or_add_rFonts()
+        for attribute in ("ascii", "hAnsi", "eastAsia", "cs"):
+            r_fonts.set(qn(f"w:{attribute}"), "Times New Roman")
+        for theme_attr in ("asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme"):
+            r_fonts.attrib.pop(qn(f"w:{theme_attr}"), None)
+    # Widow/orphan control keeps single lines from being stranded across pages.
+    normal_style.paragraph_format.widow_control = True
 
     if not is_v2:
         # Keep the v1 section content path unchanged for pinned legacy reports.
@@ -815,9 +934,9 @@ def generate_docx_report(report: Report, enforce_quality: bool = True) -> str:
                 doc.add_page_break()
 
             if p_sec.section_key == "table_of_contents":
-                render_table_of_contents_section(doc, prelim_secs, body_secs, v2=is_v2)
+                render_table_of_contents_section(doc, build_toc_entries(prelim_secs, body_secs, v2=is_v2), toc_pages, v2=is_v2)
             else:
-                if is_v2 and p_sec.content:
+                if p_sec.content and (is_v2 or not _content_has_heading(p_sec.content, p_sec.title)):
                     heading = doc.add_paragraph(style=doc.styles["Heading 1"])
                     heading.alignment = WD_ALIGN_PARAGRAPH.CENTER
                     heading.add_run(p_sec.title.upper())
@@ -841,29 +960,8 @@ def generate_docx_report(report: Report, enforce_quality: bool = True) -> str:
                     doc.add_page_break()
                 current_chapter = b_sec.chapter_number
 
-                if is_v2:
-                    ch_titles_v2 = {
-                        1: "CHAPTER ONE\nINTRODUCTION",
-                        2: "CHAPTER TWO\nBRIEF HISTORY AND ORGANISATIONAL STRUCTURE",
-                        3: "CHAPTER THREE\nACTIVITIES AND EXPERIENCE DURING SIWES",
-                        4: "CHAPTER FOUR\nSUMMARY, CONCLUSION AND RECOMMENDATIONS",
-                        5: "REFERENCES",
-                        6: "APPENDICES"
-                    }
-                    header_text = ch_titles_v2.get(b_sec.chapter_number, f"CHAPTER {b_sec.chapter_number}")
-                else:
-                    ch_titles = {
-                        1: "CHAPTER ONE\nINTRODUCTION",
-                        2: "CHAPTER TWO\nORGANIZATION PROFILE",
-                        3: "CHAPTER THREE\nTRAINING ACTIVITIES AND TECHNICAL EXPERIENCE",
-                        4: "CHAPTER FOUR\nSKILLS ACQUIRED, CHALLENGES AND SOLUTIONS",
-                        5: "CHAPTER FIVE\nCONCLUSION AND RECOMMENDATIONS",
-                        6: "REFERENCES AND APPENDICES"
-                    }
-                    header_text = getattr(b_sec, "chapter_title", "") or ch_titles.get(b_sec.chapter_number, f"CHAPTER {b_sec.chapter_number}")
-                ch_p = doc.add_paragraph()
-                if is_v2:
-                    ch_p.style = doc.styles["Heading 1"]
+                header_text = chapter_heading_text(b_sec, is_v2)
+                ch_p = doc.add_paragraph(style=doc.styles["Heading 1"])
                 ch_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 ch_p.paragraph_format.space_before = Pt(12)
                 ch_p.paragraph_format.space_after = Pt(10)
@@ -873,9 +971,7 @@ def generate_docx_report(report: Report, enforce_quality: bool = True) -> str:
                 run.font.size = Pt(14)
 
             if b_sec.chapter_number > 0 and b_sec.section_key not in ["references", "appendices"]:
-                sub_p = doc.add_paragraph()
-                if is_v2:
-                    sub_p.style = doc.styles["Heading 2"]
+                sub_p = doc.add_paragraph(style=doc.styles["Heading 2"])
                 sub_p.paragraph_format.space_before = Pt(8)
                 sub_p.paragraph_format.space_after = Pt(3)
                 sub_p.alignment = WD_ALIGN_PARAGRAPH.LEFT
@@ -987,6 +1083,48 @@ def convert_docx_to_pdf(docx_path: str) -> str:
     return pdf_path
 
 
+def toc_entries_for_report(report: Report) -> list:
+    """The TOC entries the exporter will render for this report, in order."""
+    is_v2 = report.template_version == "lasustech_cs:2.0.0"
+    cover_key = "title_page" if is_v2 else "cover"
+    if is_v2:
+        model = report.document_model
+        if not model or not model.get("sections"):
+            from .document_model import model_from_sections
+            from .templates import get_template_spec
+            model = model_from_sections(report, report.template_snapshot or get_template_spec()).to_dict()
+        sections = [SimpleNamespace(section_key=x.get("key", ""), chapter_number=x.get("chapter", 0),
+                                    title=x.get("title", ""), chapter_title=x.get("chapter_title", ""))
+                    for x in model.get("sections", [])]
+    else:
+        sections = list(report.sections.all().order_by('chapter_number', 'order', 'id'))
+    prelim = [x for x in sections if x.chapter_number == 0 and x.section_key != cover_key]
+    body = [x for x in sections if x.chapter_number > 0]
+    if not any(x.section_key == "table_of_contents" for x in prelim):
+        return []
+    return build_toc_entries(prelim, body, v2=is_v2)
+
+
+def _render_with_measured_toc(report: Report, enforce_quality: bool, docx_path: str, pdf_path: str):
+    """
+    Re-renders the document with TOC page numbers measured from the PDF. The TOC
+    has the same number of lines before and after, so numbers settle in at most
+    two extra passes; the last measured set wins.
+    """
+    entries = toc_entries_for_report(report)
+    if not entries:
+        return docx_path, pdf_path
+    pages: list = []
+    for _ in range(3):
+        measured = measure_toc_pages(pdf_path, entries)
+        if measured == pages:
+            break
+        pages = measured
+        docx_path = generate_docx_report(report, enforce_quality=enforce_quality, toc_pages=pages)
+        pdf_path = convert_docx_to_pdf(docx_path)
+    return docx_path, pdf_path
+
+
 def export_report_documents(report: Report, enforce_quality: bool = True) -> dict:
     """
     Executes both DOCX generation and PDF conversion with full validation.
@@ -1038,9 +1176,13 @@ def export_report_documents(report: Report, enforce_quality: bool = True) -> dic
         # Either over limit after max passes, or under limit
         break
 
-    # Re-render final version
+    # Re-render final version, then bake measured page numbers into the TOC
     docx_path = generate_docx_report(report, enforce_quality=enforce_quality)
     pdf_path = convert_docx_to_pdf(docx_path)
+    try:
+        docx_path, pdf_path = _render_with_measured_toc(report, enforce_quality, docx_path, pdf_path)
+    except Exception as exc:  # a TOC without numbers is better than no export
+        logger.warning("Could not measure TOC page numbers: %s", exc)
     actual_pages = count_pdf_pages(pdf_path)
     page_result = validate_page_range(actual_pages, min_pages=min_pages, max_pages=max_pages)
 
