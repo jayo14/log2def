@@ -269,7 +269,7 @@ export const authApi = {
   },
 
   requestPasswordReset: async (email: string) => {
-    return apiRequest<{ detail: string; reset_token?: string; reset_url?: string }>('/auth/password-reset/', {
+    return apiRequest<{ detail: string }>('/auth/password-reset/', {
       method: 'POST',
       body: JSON.stringify({ email }),
     });

@@ -468,24 +468,14 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
     password_confirm = serializers.CharField(write_only=True, required=True)
 
     def validate(self, attrs):
-        from django.core.signing import TimestampSigner, BadSignature, SignatureExpired
         if attrs['password'] != attrs['password_confirm']:
             raise serializers.ValidationError({"password": "Password fields did not match."})
 
-        token = attrs.get('token', '').strip()
-        signer = TimestampSigner(salt='password-reset-salt')
-        try:
-            raw_data = signer.unsign(token, max_age=86400)
-            user_id, pw_prefix = raw_data.split(':', 1)
-            user = User.objects.get(pk=user_id)
-            if user.password[-16:] != pw_prefix:
-                raise serializers.ValidationError({"token": "This reset link has already been used."})
-            self.user = user
-        except SignatureExpired:
-            raise serializers.ValidationError({"token": "Password reset link has expired. Please request a new one."})
-        except (BadSignature, ValueError, User.DoesNotExist):
-            raise serializers.ValidationError({"token": "Invalid or tampered password reset token."})
-
+        from .password_reset import resolve_reset_token
+        user = resolve_reset_token(attrs.get('token', ''))
+        if user is None:
+            raise serializers.ValidationError({"token": "This reset link is invalid or has expired. Please request a new one."})
+        self.user = user
         return attrs
 
     def save(self):

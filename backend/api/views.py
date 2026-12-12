@@ -181,17 +181,17 @@ class PasswordResetRequestView(views.APIView):
         serializer.is_valid(raise_exception=True)
         email = serializer.validated_data['email'].strip().lower()
 
-        user = User.objects.filter(email__iexact=email).first()
-        token = None
+        user = User.objects.filter(email__iexact=email, is_active=True).first()
         if user:
-            from django.core.signing import TimestampSigner
-            signer = TimestampSigner(salt='password-reset-salt')
-            token = signer.sign(f"{user.pk}:{user.password[-16:]}")
+            from .password_reset import send_password_reset_email
+            try:
+                send_password_reset_email(user)
+            except Exception:
+                logger.exception("Password reset email failed for user %s", user.pk)
 
+        # Identical response whether or not the account exists; the token is only ever emailed.
         return Response({
-            "detail": f"If an account exists for {email}, a reset link has been dispatched.",
-            "reset_token": token,
-            "reset_url": f"/login?view=reset&token={token}" if token else None,
+            "detail": "If an account exists for that email, a reset link has been sent.",
         }, status=status.HTTP_200_OK)
 
 
