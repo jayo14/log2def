@@ -482,6 +482,10 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
         user = self.user
         user.set_password(self.validated_data['password'])
         user.save()
+        # A password reset must end every existing session.
+        from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+        for token in OutstandingToken.objects.filter(user=user):
+            BlacklistedToken.objects.get_or_create(token=token)
         return user
 
 

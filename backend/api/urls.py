@@ -1,5 +1,5 @@
 from django.urls import path
-from rest_framework_simplejwt.views import TokenRefreshView
+from rest_framework_simplejwt.views import TokenRefreshView, TokenBlacklistView
 from .views import (
     RegisterView, LoginView, CurrentUserView, AIStatusView, FeatureFlagsView,
     PasswordResetRequestView, PasswordResetConfirmView,
@@ -33,6 +33,8 @@ urlpatterns = [
     path('auth/password-reset/confirm', PasswordResetConfirmView.as_view()),
     path('auth/token/refresh/', TokenRefreshView.as_view(), name='auth-token-refresh'),
     path('auth/token/refresh', TokenRefreshView.as_view()),
+    path('auth/logout/', TokenBlacklistView.as_view(), name='auth-logout'),
+    path('auth/logout', TokenBlacklistView.as_view()),
     path('auth/me/', CurrentUserView.as_view(), name='auth-me'),
     path('auth/me', CurrentUserView.as_view()),
     path('ai/status/', AIStatusView.as_view(), name='ai-status'),
