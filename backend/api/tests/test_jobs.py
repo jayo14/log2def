@@ -71,3 +71,33 @@ def test_unexpected_export_error_is_generic():
         jobs.run_export_job(job.id)
     job.refresh_from_db()
     assert job.status == 'failed' and 'secret' not in job.error
+
+
+@pytest.mark.django_db(transaction=True)
+def test_rq_worker_executes_enqueued_document_job(fake_redis):
+    from rq import SimpleWorker
+    user = User.objects.create_user('job_w', 'w@example.com', 'pw-Str0ng-pass!')
+    project = ReportProject.objects.create(user=user, title='P')
+    from api.models import SourceDocument
+    doc = SourceDocument.objects.create(project=project, original_filename='n', file_type='note', status='uploaded')
+    with override_settings(REDIS_URL='redis://fake'), \
+            mock.patch('api.document_processor.process_source_document') as proc:
+        assert jobs.dispatch(jobs.run_document_job, doc.id) == 'queue'
+        SimpleWorker([jobs.get_queue()], connection=fake_redis).work(burst=True)
+    proc.assert_called_once_with(doc.id)
+
+
+@pytest.mark.django_db
+def test_recover_stuck_documents_requeues_old_uploads_only():
+    from datetime import timedelta
+    from django.utils import timezone
+    from api.models import SourceDocument
+    user = User.objects.create_user('job_r', 'r@example.com', 'pw-Str0ng-pass!')
+    project = ReportProject.objects.create(user=user, title='P')
+    old = SourceDocument.objects.create(project=project, original_filename='a', file_type='note', status='processing')
+    SourceDocument.objects.create(project=project, original_filename='b', file_type='note', status='uploaded')
+    SourceDocument.objects.create(project=project, original_filename='c', file_type='note', status='processed')
+    SourceDocument.objects.filter(id=old.id).update(uploaded_at=timezone.now() - timedelta(hours=1))
+    with mock.patch.object(jobs, 'dispatch') as d:
+        assert jobs.recover_stuck_documents() == 1
+    d.assert_called_once_with(jobs.run_document_job, old.id)
