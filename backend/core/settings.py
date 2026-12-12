@@ -225,9 +225,9 @@ REST_FRAMEWORK = {
 
 
 # --- File Upload & Streaming Configuration (supports 500MB+ files) ---
-DATA_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024 * 1024  # 1 GB
+DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024    # 10 MB for non-file request bodies
 FILE_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024    # 10 MB in RAM, larger streams to disk
-DATA_UPLOAD_MAX_NUMBER_FIELDS = 10000
+DATA_UPLOAD_MAX_NUMBER_FIELDS = 1000
 FILE_UPLOAD_PERMISSIONS = 0o644
 
 # Spectacular OpenAPI / Swagger Settings
@@ -288,8 +288,13 @@ import shutil
 LIBREOFFICE_PATH = os.getenv('LIBREOFFICE_PATH') or shutil.which('libreoffice') or '/usr/bin/libreoffice'
 TESSERACT_CMD = os.getenv('TESSERACT_CMD') or shutil.which('tesseract') or '/usr/bin/tesseract'
 
-# File Upload Limits (15MB)
-MAX_UPLOAD_SIZE_BYTES = 15 * 1024 * 1024
+# File Upload Limits (per file; override with MAX_UPLOAD_MB)
+MAX_UPLOAD_SIZE_BYTES = int(os.getenv('MAX_UPLOAD_MB', '25')) * 1024 * 1024
+# Decompressed-size / entry-count caps for DOCX (zip) uploads
+MAX_DOCX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
+MAX_DOCX_ENTRIES = 2000
+# Reject decompression-bomb images (Pillow raises above 2x this many pixels)
+MAX_IMAGE_PIXELS = 50_000_000
 
 # Reverse Proxy & Cloud Deployment Headers (Render, Railway, Fly, Heroku, AWS)
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')

@@ -20,7 +20,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from .security import (
-    validate_file_content, sanitize_html, is_within_media_root,
+    validate_file_content, sanitize_html, is_within_media_root, get_safe_upload_filename,
     AuthRateThrottle, HeavyGenerationRateThrottle, UploadRateThrottle
 )
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -71,6 +71,7 @@ from .feature_flags import get_all_feature_flags, is_feature_enabled, require_fe
 def _process_report_image(uploaded_file):
     from PIL import Image, ImageOps
 
+    Image.MAX_IMAGE_PIXELS = settings.MAX_IMAGE_PIXELS
     with Image.open(uploaded_file) as source:
         image = ImageOps.exif_transpose(source)
         has_alpha = image.mode in ("RGBA", "LA") or ("transparency" in image.info)
@@ -344,14 +345,16 @@ class GuidelineUploadView(views.APIView):
 
         extracted_text = ''
         if file_obj:
-            if file_obj.size > settings.MAX_UPLOAD_SIZE_BYTES:
-                return Response({"detail": "File size exceeds the 15MB upload limit."}, status=status.HTTP_400_BAD_REQUEST)
+            try:
+                validate_file_content(file_obj)
+            except ValidationError as ve:
+                return Response({"detail": ve.messages[0]}, status=status.HTTP_400_BAD_REQUEST)
             
             project.custom_guideline_file = file_obj
             try:
                 from .storage import upload_object
                 file_obj.seek(0)
-                upload_object(key=f"guidelines/{file_obj.name}", body=file_obj.read(), content_type=getattr(file_obj, 'content_type', None))
+                upload_object(key=f"projects/{project.id}/guidelines/{get_safe_upload_filename(file_obj.name)}", body=file_obj.read(), content_type=getattr(file_obj, 'content_type', None))
                 file_obj.seek(0)
             except Exception:
                 pass
@@ -534,9 +537,15 @@ class ReportImageListView(views.APIView):
         if project.report_images.count() >= 6:
             return Response({"error": "This report allows up to six pictures."}, status=status.HTTP_400_BAD_REQUEST)
         try:
+            if validate_file_content(upload) != 'image':
+                return Response({"error": "Upload a JPG, PNG or WEBP picture."}, status=status.HTTP_400_BAD_REQUEST)
+        except ValidationError as ve:
+            return Response({"error": ve.messages[0]}, status=status.HTTP_400_BAD_REQUEST)
+        try:
             processed, content_type, extension, width, height, low_resolution = _process_report_image(upload)
-        except Exception as exc:
-            return Response({"error": f"Image processing failed: {exc}"}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            logger.warning("Report image processing failed for project %s", project.id, exc_info=True)
+            return Response({"error": "This image could not be processed. Try a different JPG or PNG."}, status=status.HTTP_400_BAD_REQUEST)
         image = ReportImage.objects.create(
             project=project,
             original_filename=upload.name,

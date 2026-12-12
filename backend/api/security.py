@@ -4,6 +4,7 @@ import uuid
 import zipfile
 from html import escape
 from html.parser import HTMLParser
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.utils.text import get_valid_filename
 
@@ -18,7 +19,6 @@ MAGIC_SIGNATURES = {
     'tiff': [b'II*\x00', b'MM\x00*'],
 }
 
-MAX_FILE_SIZE_BYTES = 1024 * 1024 * 1024  # 1 GB (supports 500MB+ high-resolution logbooks and scans)
 
 
 def is_within_media_root(path) -> bool:
@@ -49,8 +49,9 @@ def validate_file_content(file_obj) -> str:
     Returns verified type ('pdf', 'image', 'docx').
     Raises ValidationError if invalid or suspicious.
     """
-    if file_obj.size > MAX_FILE_SIZE_BYTES:
-        raise ValidationError("File size exceeds maximum permitted limit of 1GB.")
+    max_bytes = settings.MAX_UPLOAD_SIZE_BYTES
+    if file_obj.size > max_bytes:
+        raise ValidationError(f"File size exceeds the {max_bytes // (1024 * 1024)}MB upload limit.")
 
     pos = file_obj.tell()
     file_obj.seek(0)
@@ -89,9 +90,15 @@ def validate_file_content(file_obj) -> str:
         try:
             file_obj.seek(0)
             with zipfile.ZipFile(file_obj, 'r') as zf:
-                namelist = zf.namelist()
-                if any(name.startswith('word/') for name in namelist):
+                infos = zf.infolist()
+                if len(infos) > settings.MAX_DOCX_ENTRIES:
+                    raise ValidationError("Document archive has too many entries.")
+                if sum(i.file_size for i in infos) > settings.MAX_DOCX_UNCOMPRESSED_BYTES:
+                    raise ValidationError("Document expands to an unreasonable size.")
+                if any(i.filename.startswith('word/') for i in infos):
                     return 'docx'
+        except ValidationError:
+            raise
         except Exception:
             pass
         finally:
