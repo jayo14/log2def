@@ -121,7 +121,7 @@ class Command(BaseCommand):
                 target_conn = psycopg2.connect(target_url)
             else:
                 target_conn = connection.connection
-                if target_conn is None or target_conn.closed:
+                if target_conn is None or getattr(target_conn, "closed", False):
                     connection.ensure_connection()
                     target_conn = connection.connection
             self.stdout.write(self.style.SUCCESS("  Target database connection established."))
