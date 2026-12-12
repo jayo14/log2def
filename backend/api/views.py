@@ -2408,19 +2408,6 @@ class PaymentOrderListCreateView(views.APIView):
         orders = project.payment_orders.all()
         return Response(PaymentOrderSerializer(orders, many=True).data)
 
-    @extend_schema(
-        tags=['Payment & Delivery'],
-        summary='Record a payment or delivery order in database',
-        request=PaymentOrderSerializer,
-        responses={201: PaymentOrderSerializer}
-    )
-    def post(self, request, project_id):
-        project = get_user_project(request.user, project_id)
-        serializer = PaymentOrderSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        order = serializer.save(user=request.user, project=project)
-        return Response(PaymentOrderSerializer(order).data, status=status.HTTP_201_CREATED)
-
 
 class AnalyticsEventView(views.APIView):
     permission_classes = (IsAuthenticated,)

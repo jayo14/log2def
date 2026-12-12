@@ -504,13 +504,6 @@ export const projectsApi = {
     return apiRequest<any[]>(`/projects/${projectId}/payments/`);
   },
 
-  createPayment: async (projectId: number | string, data: any) => {
-    return apiRequest(`/projects/${projectId}/payments/`, {
-      method: 'POST',
-      body: JSON.stringify(data),
-    });
-  },
-
   // Squad Payment Gateway
   squadInitialize: async (projectId: number | string, data: any) => {
     return apiRequest<{
