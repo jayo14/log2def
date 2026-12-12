@@ -88,6 +88,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 
   logout: () => {
+    void authApi.logout();
     removeAuthToken();
     if (typeof window !== 'undefined') {
       try {

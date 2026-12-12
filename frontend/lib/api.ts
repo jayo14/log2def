@@ -48,28 +48,115 @@ export function getApiBaseUrl(): string {
   ).trim().replace(/\/+$/, '');
 }
 
+const TOKEN_KEY = 'log2def_token';
+const REFRESH_KEY = 'log2def_refresh';
+
 export function getAuthToken(): string | null {
   if (typeof window === 'undefined') return null;
-  return localStorage.getItem('log2def_token');
+  return localStorage.getItem(TOKEN_KEY);
 }
 
-export function setAuthToken(token: string) {
+export function getRefreshToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  return localStorage.getItem(REFRESH_KEY);
+}
+
+export function setAuthToken(token: string, refresh?: string) {
   if (typeof window !== 'undefined') {
-    localStorage.setItem('log2def_token', token);
+    localStorage.setItem(TOKEN_KEY, token);
+    if (refresh) localStorage.setItem(REFRESH_KEY, refresh);
+    scheduleTokenRefresh();
   }
 }
 
 export function removeAuthToken() {
   if (typeof window !== 'undefined') {
-    localStorage.removeItem('log2def_token');
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(REFRESH_KEY);
     localStorage.removeItem('log2def_user');
+    if (refreshTimer) clearTimeout(refreshTimer);
+    refreshTimer = null;
   }
+}
+
+/** Seconds since epoch at which a JWT expires, or null if it cannot be read. */
+export function tokenExpiry(token: string | null): number | null {
+  if (!token) return null;
+  try {
+    const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const json = JSON.parse(atob(payload.padEnd(Math.ceil(payload.length / 4) * 4, '=')));
+    return typeof json.exp === 'number' ? json.exp : null;
+  } catch {
+    return null;
+  }
+}
+
+let refreshInFlight: Promise<boolean> | null = null;
+let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Exchange the refresh token for a new access token (single flight).
+ * Returns true on success. Only an explicit rejection (400/401) ends the session;
+ * network errors keep the tokens so the user can retry when back online.
+ */
+export function refreshAccessToken(): Promise<boolean> {
+  if (refreshInFlight) return refreshInFlight;
+  const refresh = getRefreshToken();
+  if (!refresh) return Promise.resolve(false);
+  refreshInFlight = (async () => {
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/auth/token/refresh/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setAuthToken(data.access, data.refresh);
+        return true;
+      }
+      if (res.status === 400 || res.status === 401) removeAuthToken();
+      return false;
+    } catch {
+      return false;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+  return refreshInFlight;
+}
+
+/** Refresh shortly before the access token expires so raw fetch() callers keep working. */
+export function scheduleTokenRefresh() {
+  if (typeof window === 'undefined') return;
+  if (refreshTimer) clearTimeout(refreshTimer);
+  const exp = tokenExpiry(getAuthToken());
+  if (!exp || !getRefreshToken()) return;
+  const delayMs = Math.max(5_000, exp * 1000 - Date.now() - 2 * 60_000);
+  refreshTimer = setTimeout(() => { void refreshAccessToken(); }, delayMs);
+}
+
+async function ensureFreshToken() {
+  const exp = tokenExpiry(getAuthToken());
+  if (exp && exp * 1000 - Date.now() < 30_000 && getRefreshToken()) {
+    await refreshAccessToken();
+  }
+}
+
+if (typeof window !== 'undefined') {
+  scheduleTokenRefresh();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void ensureFreshToken().then(scheduleTokenRefresh);
+  });
 }
 
 export async function apiRequest<T = any>(
   endpoint: string,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  _retriedAfterRefresh = false
 ): Promise<T> {
+  const isAuthEndpoint = /^\/?auth\/(login|register|token|password-reset|logout)/.test(endpoint);
+  if (!isAuthEndpoint) await ensureFreshToken();
   const token = getAuthToken();
   const headers: Record<string, string> = {
     ...(options.headers as Record<string, string> || {}),
@@ -97,6 +184,14 @@ export async function apiRequest<T = any>(
         ...options,
         headers,
       });
+
+      if (response.status === 401 && token && !isAuthEndpoint && !_retriedAfterRefresh && getRefreshToken()) {
+        if (await refreshAccessToken()) {
+          const retryOptions = { ...options, headers: { ...(options.headers as Record<string, string> || {}) } };
+          delete (retryOptions.headers as Record<string, string>)['Authorization'];
+          return apiRequest<T>(endpoint, retryOptions, true);
+        }
+      }
 
       if (!response.ok) {
         // If transient server error (502, 503, 504) and we have retries left, backoff and retry
@@ -173,7 +268,7 @@ export function uploadFileWithProgress<T = any>(
   formData: FormData,
   onProgress?: (progress: UploadProgressEvent) => void
 ): Promise<T> {
-  return new Promise((resolve, reject) => {
+  return ensureFreshToken().then(() => new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     const token = getAuthToken();
     const baseUrl = getApiBaseUrl();
@@ -235,7 +330,7 @@ export function uploadFileWithProgress<T = any>(
     xhr.timeout = 25 * 60 * 1000;
 
     xhr.send(formData);
-  });
+  }));
 }
 
 // Auth API
@@ -245,7 +340,7 @@ export const authApi = {
       method: 'POST',
       body: JSON.stringify(credentials),
     });
-    setAuthToken(res.access);
+    setAuthToken(res.access, res.refresh);
     if (typeof window !== 'undefined') {
       localStorage.setItem('log2def_user', JSON.stringify(res.user));
     }
@@ -257,11 +352,25 @@ export const authApi = {
       method: 'POST',
       body: JSON.stringify(data),
     });
-    setAuthToken(res.tokens.access);
+    setAuthToken(res.tokens.access, res.tokens.refresh);
     if (typeof window !== 'undefined') {
       localStorage.setItem('log2def_user', JSON.stringify(res.user));
     }
     return res;
+  },
+
+  logout: async () => {
+    const refresh = getRefreshToken();
+    if (!refresh) return;
+    try {
+      await fetch(`${getApiBaseUrl()}/auth/logout/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh }),
+      });
+    } catch {
+      // best effort: the refresh token also expires on its own
+    }
   },
 
   getCurrentUser: async () => {
