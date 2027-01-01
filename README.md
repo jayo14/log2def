@@ -80,6 +80,7 @@ pip install -r backend/requirements.txt
 # Configure environment variables
 cp .env.example .env
 cp .env.example backend/.env
+# For local development only, set DJANGO_DEBUG=True in both files
 
 # Run database migrations
 python backend/manage.py migrate
@@ -110,7 +111,7 @@ Visit `http://localhost:3000` to access Log2Def.
 | Variable | Description | Default |
 |---|---|---|
 | `DJANGO_SECRET_KEY` | Secret key for Django | Preconfigured dev key |
-| `DJANGO_DEBUG` | Debug mode | `True` |
+| `DJANGO_DEBUG` | Debug mode. Local development only, and ignored on Render | `False` |
 | `DJANGO_ALLOWED_HOSTS` | Allowed hostnames | `localhost,127.0.0.1,0.0.0.0` |
 | `DB_ENGINE` | Database type (`sqlite` or `postgres`) | `sqlite` |
 | `DB_NAME` | PostgreSQL database name | `log2def` |

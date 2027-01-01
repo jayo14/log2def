@@ -15,7 +15,7 @@ BACKEND = Path(__file__).resolve().parents[2]
 
 
 def _load_settings(**env):
-    base = {k: v for k, v in os.environ.items() if not k.startswith(('DJANGO_', 'DATABASE_URL', 'RENDER_'))}
+    base = {k: v for k, v in os.environ.items() if not k.startswith(('DJANGO_', 'DATABASE_URL', 'RENDER'))}
     base.update(DB_ENGINE='sqlite', **env)
     code = "import core.settings as s; print(s.SECRET_KEY[:8], s.ALLOWED_HOSTS, s.STORAGES['staticfiles']['BACKEND'])"
     return subprocess.run([sys.executable, '-c', code], cwd=BACKEND, env=base, capture_output=True, text=True)
@@ -24,6 +24,24 @@ def _load_settings(**env):
 def test_production_requires_real_secret_key():
     res = _load_settings(DJANGO_DEBUG='False')
     assert res.returncode != 0 and 'DJANGO_SECRET_KEY' in res.stderr
+
+
+def test_debug_is_off_unless_asked_for():
+    res = _load_settings()
+    assert res.returncode != 0 and 'DJANGO_SECRET_KEY' in res.stderr
+    assert _load_settings(DJANGO_DEBUG='True').returncode == 0
+
+
+def test_debug_cannot_be_turned_on_when_hosted_on_render():
+    res = _load_settings(DJANGO_DEBUG='True', RENDER='true')
+    assert res.returncode != 0 and 'DJANGO_SECRET_KEY' in res.stderr
+
+
+def test_example_secret_key_is_refused():
+    example = (BACKEND / '.env.example').read_text()
+    key = next(line.split('=', 1)[1] for line in example.splitlines() if line.startswith('DJANGO_SECRET_KEY='))
+    res = _load_settings(DJANGO_SECRET_KEY=key)
+    assert res.returncode != 0 and 'placeholder' in res.stderr
 
 
 def test_production_does_not_add_wildcard_hosts():
