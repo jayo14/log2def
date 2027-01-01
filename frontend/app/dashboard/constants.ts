@@ -67,10 +67,13 @@ export const COLLEGES = [
   'Other',
 ];
 
-export const INSTITUTIONS = [
-  'Lagos State University of Science and Technology',
-  'Other',
-];
+export const OTHER = 'Other';
+
+export const INSTITUTIONS = ['Lagos State University of Science and Technology', OTHER];
+
+/** Mirrors is_lasustech in backend/api/institutions.py. */
+export const isLasustech = (name: string) =>
+  name.trim() === '' || /lasustech|lagos state university of science (and |& )?tech/i.test(name);
 
 export const CAMPUS_LOCATIONS = [
   'LASUSTECH Ikorodu Main Campus — First Gate',

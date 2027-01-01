@@ -93,9 +93,9 @@ export default function PrivacyPage() {
       <section>
         <h2>How long do we keep it?</h2>
         <p>
-          We keep your data until you delete it or ask us to. Deleting a report in the app removes it from your account,
-          but copies of uploaded and exported files can stay in storage. Email <Email /> to have those files, or your
-          whole account, deleted. We may keep payment records where the law requires it.
+          We keep your data until you delete it or ask us to. Deleting a report in the app also deletes its uploaded and
+          exported files. Files from reports deleted before January 2027 may still be in storage. Email <Email /> to
+          have those, or your whole account, deleted. We may keep payment records where the law requires it.
         </p>
       </section>
       <section>

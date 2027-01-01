@@ -1,11 +1,7 @@
 from django.db import models
 from django.contrib.auth.models import User
-from django.conf import settings
 from django.db.models.signals import post_save
 from django.dispatch import receiver
-from pathlib import Path
-import os
-import shutil
 from .security import get_safe_upload_filename
 from .enums import UserTier
 
@@ -144,13 +140,6 @@ class ReportProject(models.Model):
     def __str__(self):
         return f"{self.title} - {self.full_name or self.user.username}"
 
-    def delete(self, *args, **kwargs):
-        # Cascade cleanup: delete all project files and directories from disk
-        project_dir = Path(settings.MEDIA_ROOT) / "projects" / str(self.id)
-        if project_dir.exists():
-            shutil.rmtree(str(project_dir), ignore_errors=True)
-        super().delete(*args, **kwargs)
-
 
 class ReportTemplate(models.Model):
     name = models.CharField(max_length=255)
@@ -214,14 +203,6 @@ class SourceDocument(models.Model):
 
     def __str__(self):
         return f"{self.original_filename} ({self.file_type}) - Project {self.project_id}"
-
-    def delete(self, *args, **kwargs):
-        if self.file and os.path.isfile(self.file.path):
-            try:
-                os.remove(self.file.path)
-            except OSError:
-                pass
-        super().delete(*args, **kwargs)
 
 
 class ExtractedPage(models.Model):
@@ -467,15 +448,6 @@ class ReportImage(models.Model):
 
     class Meta:
         ordering = ['placement', 'week_number', 'order', 'id']
-
-    def delete(self, *args, **kwargs):
-        for field in (self.original_file, self.processed_file):
-            if field and field.name:
-                try:
-                    field.delete(save=False)
-                except OSError:
-                    pass
-        super().delete(*args, **kwargs)
 
 
 class ReportVersion(models.Model):

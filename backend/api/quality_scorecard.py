@@ -24,6 +24,7 @@ from docx.shared import Pt, Cm
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
 
+from .institutions import project_is_lasustech, stated_name
 from .models import Report, ReportProject, ReportSection, Fact
 from .ai_provider import is_ai_available, generate_gemini_content
 
@@ -501,7 +502,7 @@ class QualityScorecard:
 
         # 1. Cover logo check (4 pts)
         title_sec = sections.get("title_page")
-        if not title_sec or "<img" not in title_sec.content:
+        if project_is_lasustech(report.project) and (not title_sec or "<img" not in title_sec.content):
             score -= 4.0
             deds.append(Deduction(
                 pillar="presentation", section_key="title_page", points=4.0,
@@ -705,8 +706,10 @@ class QualityScorecard:
             ))
         else:
             r_text = sec_4_3.content.lower()
-            required_stakeholders = ["host organisation" if "host" in r_text else "to ", "lasustech", "itf"]
-            missing_targets = [t for t in ["lasustech", "itf"] if t not in r_text]
+            university_term = "lasustech" if project_is_lasustech(report.project) else "university"
+            if university_term == "university" and stated_name(report.project.university_name):
+                university_term = stated_name(report.project.university_name).lower()
+            missing_targets = [t for t in [university_term, "itf"] if t not in r_text]
             if missing_targets:
                 score -= 2.0
                 deds.append(Deduction(

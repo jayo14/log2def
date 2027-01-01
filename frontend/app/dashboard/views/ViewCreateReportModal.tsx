@@ -12,11 +12,14 @@ import { detectDeviceOS, isStandaloneApp, DeviceOS } from '@/lib/device';
 import { validReportImageCaption } from '@/lib/report-images';
 import { SN, GS, SEC, RECOMMENDATION_SUGGESTIONS, FLD, COLLEGES, INSTITUTIONS, CAMPUS_LOCATIONS, LogPage, LogEntry, ReportImage, formatBytes } from '../constants';
 import type { DashboardCtx } from '../controller';
+import { CollegeField, InstitutionField } from './SchoolFields';
 
 
 // Extracted from the dashboard page. State and handlers arrive through `ctx`.
 export default function ViewCreateReportModal({ ctx }: { ctx: DashboardCtx }) {
   const { createProject, goToFlow, isCreatingReport, loadProjectWorkspace, projects, setIsCreateReportModalOpen, setIsCreatingReport, showToast } = ctx;
+  const [university, setUniversity] = useState('');
+  const [faculty, setFaculty] = useState('');
   
   return (
     <div id="create-report-modal">
@@ -90,10 +93,6 @@ export default function ViewCreateReportModal({ ctx }: { ctx: DashboardCtx }) {
             const formData = new FormData(form);
             const fullName = (formData.get('fullName') as string)?.trim() || '';
             const matric = (formData.get('matric') as string)?.trim() || '';
-            const university =
-              (formData.get('university') as string)?.trim() ||
-              'Lagos State University of Science and Technology';
-            const faculty = (formData.get('faculty') as string)?.trim() || 'College of Basic Science';
             const dept = (formData.get('dept') as string)?.trim() || '';
             const orgName = (formData.get('orgName') as string)?.trim() || '';
             const title =
@@ -106,9 +105,9 @@ export default function ViewCreateReportModal({ ctx }: { ctx: DashboardCtx }) {
                 title,
                 full_name: fullName,
                 matric_number: matric,
-                university_name: university,
-                faculty_school: faculty,
-                college: faculty,
+                university_name: university.trim(),
+                faculty_school: faculty.trim(),
+                college: faculty.trim(),
                 department: dept,
                 organization_name: orgName,
               });
@@ -164,28 +163,13 @@ export default function ViewCreateReportModal({ ctx }: { ctx: DashboardCtx }) {
           </div>
 
           <div className="f" style={{ marginBottom: '14px' }}>
-            <label>Institution / University</label>
-            <select
-              name="university"
-              defaultValue="Lagos State University of Science and Technology"
-            >
-              {INSTITUTIONS.map((inst) => (
-                <option key={inst} value={inst}>
-                  {inst}
-                </option>
-              ))}
-            </select>
+            <label htmlFor="new-university">Institution / University</label>
+            <InstitutionField id="new-university" value={university} onChange={setUniversity} />
           </div>
 
           <div className="f" style={{ marginBottom: '14px' }}>
-            <label>Faculty / College</label>
-            <select name="faculty" defaultValue="College of Basic Science">
-              {COLLEGES.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
+            <label htmlFor="new-faculty">Faculty / College</label>
+            <CollegeField id="new-faculty" institution={university} value={faculty} onChange={setFaculty} />
           </div>
 
           <div className="f" style={{ marginBottom: '14px' }}>

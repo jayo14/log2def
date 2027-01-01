@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from typing import Any, Dict, List, Tuple
+from .institutions import LASUSTECH_NAME, is_lasustech, stated_name
 from .logbook_cleaner import clean_ocr_suspicious_text
 
 
@@ -749,16 +750,20 @@ def synthesize_conclusion_section(org_name: str, clusters: list | None = None) -
     )
 
 
-def synthesize_recommendations_section(org_name: str, challenges: str = "", recs_list: list | None = None, intake: dict | None = None) -> str:
+def synthesize_recommendations_section(org_name: str, challenges: str = "", recs_list: list | None = None, intake: dict | None = None, university_name: str = "") -> str:
     """
     Builds Section 4.3 (Recommendations): exactly three structured suggestions addressed to:
     1. The Host Organisation
-    2. The University (LASUSTECH)
+    2. The student's university
     3. ITF / NUC
     """
     clean_org = to_title_case_name(org_name)
     r1 = f"1. To {clean_org}: Provide incoming interns with pre-configured Docker starter templates to accelerate multi-service debugging."
-    r2 = f"2. To Lagos State University of Science and Technology (LASUSTECH): Incorporate hands-on containerisation and REST API labs into the pre-SIWES computing curriculum."
+    if is_lasustech(university_name):
+        university = f"{LASUSTECH_NAME} (LASUSTECH)"
+    else:
+        university = stated_name(university_name) or "the University"
+    r2 = f"2. To {university}: Incorporate hands-on containerisation and REST API labs into the pre-SIWES computing curriculum."
     r3 = f"3. To the Industrial Training Fund (ITF) and National Universities Commission (NUC): Maintain scheduled supervisory visits between university coordinators and industry mentors."
 
     return f"{r1}\n\n{r2}\n\n{r3}"

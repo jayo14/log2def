@@ -137,12 +137,12 @@ export default function MissingInfoModal({
     },
     department: {
       title: 'Academic Department',
-      subtitle: 'Your department at LASUSTECH.',
+      subtitle: 'Your department at school.',
       placeholder: 'e.g., Computer Engineering',
     },
     matric_number: {
       title: 'Matriculation Number',
-      subtitle: 'Your unique student identifier at LASUSTECH.',
+      subtitle: 'Your student ID at school.',
       placeholder: 'e.g., STE/2021/0458',
     },
     full_name: {
@@ -221,7 +221,7 @@ export default function MissingInfoModal({
               </h2>
               <p style={{ fontSize: '12.5px', color: 'var(--mut, #5f6761)', margin: '3px 0 0' }}>
                 {targetKeys.length > 0
-                  ? `Only ${targetKeys.length} required field${targetKeys.length === 1 ? '' : 's'} needed for your LASUSTECH report.`
+                  ? `Only ${targetKeys.length} required field${targetKeys.length === 1 ? '' : 's'} needed for your report.`
                   : 'Your profile fields are saved. Continue to the report interview for required narrative details.'}
               </p>
             </div>

@@ -12,6 +12,7 @@ import { detectDeviceOS, isStandaloneApp, DeviceOS } from '@/lib/device';
 import { validReportImageCaption } from '@/lib/report-images';
 import { SN, GS, SEC, RECOMMENDATION_SUGGESTIONS, FLD, COLLEGES, INSTITUTIONS, CAMPUS_LOCATIONS, LogPage, LogEntry, ReportImage, formatBytes } from '../constants';
 import type { DashboardCtx } from '../controller';
+import { CollegeField, InstitutionField } from './SchoolFields';
 
 
 // Extracted from the dashboard page. State and handlers arrive through `ctx`.
@@ -70,12 +71,12 @@ export default function ViewSheetContent({ ctx }: { ctx: DashboardCtx }) {
           <h2>{activeSheet.label}</h2>
           <div className="f">
             {isFac ? (
-              <select
+              <CollegeField
                 id="fv"
-                aria-label={activeSheet.label}
-                value={getVal(activeSheet.key) || ''}
-                onChange={(e) => {
-                  const val = e.target.value.trim();
+                label={activeSheet.label}
+                institution={details.inst || ''}
+                value={getVal(activeSheet.key)}
+                onChange={(val) => {
                   setDetails((prev) => ({ ...prev, [activeSheet.key]: val }));
                   setAnswers((prev) => {
                     const copy = { ...prev };
@@ -83,20 +84,13 @@ export default function ViewSheetContent({ ctx }: { ctx: DashboardCtx }) {
                     return copy;
                   });
                 }}
-              >
-                {COLLEGES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+              />
             ) : isInst ? (
-              <select
+              <InstitutionField
                 id="fv"
-                aria-label={activeSheet.label}
-                value={getVal(activeSheet.key) ? 'Other' : ''}
-                onChange={(e) => {
-                  const val = e.target.value.trim();
+                label={activeSheet.label}
+                value={getVal(activeSheet.key)}
+                onChange={(val) => {
                   setDetails((prev) => ({ ...prev, [activeSheet.key]: val }));
                   setAnswers((prev) => {
                     const copy = { ...prev };
@@ -104,13 +98,7 @@ export default function ViewSheetContent({ ctx }: { ctx: DashboardCtx }) {
                     return copy;
                   });
                 }}
-              >
-                {INSTITUTIONS.map((instOption) => (
-                  <option key={instOption} value={instOption}>
-                    {instOption}
-                  </option>
-                ))}
-              </select>
+              />
             ) : (
               <input
                 id="fv"
@@ -118,7 +106,7 @@ export default function ViewSheetContent({ ctx }: { ctx: DashboardCtx }) {
                 type={isDate ? 'date' : 'text'}
                 value={getVal(activeSheet.key) || ''}
                 onChange={(e) => {
-                  const val = e.target.value.trim();
+                  const val = e.target.value;
                   setDetails((prev) => ({ ...prev, [activeSheet.key]: val }));
                   setAnswers((prev) => {
                     const copy = { ...prev };
@@ -171,20 +159,12 @@ export default function ViewSheetContent({ ctx }: { ctx: DashboardCtx }) {
               return (
                 <div key={key} className="f">
                   <label htmlFor={`d_${key}`}>{label}</label>
-                  <select
+                  <CollegeField
                     id={`d_${key}`}
+                    institution={details.inst || ''}
                     value={details[key] || ''}
-                    onChange={(e) => {
-                      const val = e.target.value.trim();
-                      setDetails((prev) => ({ ...prev, [key]: val }));
-                    }}
-                  >
-                    {COLLEGES.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setDetails((prev) => ({ ...prev, [key]: val }))}
+                  />
                 </div>
               );
             }
@@ -192,20 +172,11 @@ export default function ViewSheetContent({ ctx }: { ctx: DashboardCtx }) {
               return (
                 <div key={key} className="f">
                   <label htmlFor={`d_${key}`}>{label}</label>
-                  <select
+                  <InstitutionField
                     id={`d_${key}`}
-                    value={details[key] ? (INSTITUTIONS.includes(details[key]) ? details[key] : 'Other') : ''}
-                    onChange={(e) => {
-                      const val = e.target.value.trim();
-                      setDetails((prev) => ({ ...prev, [key]: val }));
-                    }}
-                  >
-                    {INSTITUTIONS.map((instOption) => (
-                      <option key={instOption} value={instOption}>
-                        {instOption}
-                      </option>
-                    ))}
-                  </select>
+                    value={details[key] || ''}
+                    onChange={(val) => setDetails((prev) => ({ ...prev, [key]: val }))}
+                  />
                 </div>
               );
             }
@@ -217,7 +188,7 @@ export default function ViewSheetContent({ ctx }: { ctx: DashboardCtx }) {
                   type={key === 'start' || key === 'end' ? 'date' : 'text'}
                   value={details[key] || ''}
                   onChange={(e) => {
-                    const val = e.target.value.trim();
+                    const val = e.target.value;
                     setDetails((prev) => ({ ...prev, [key]: val }));
                   }}
                 />
