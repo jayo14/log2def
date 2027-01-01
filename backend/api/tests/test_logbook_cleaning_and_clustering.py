@@ -201,5 +201,5 @@ def test_clustering_and_synthesis():
     assert "Design & Office Productivity Tools" in tools_str
 
     # Section 4.2 conclusion superlatives
-    conc = synthesize_conclusion_section("Hypersence Technology", "Software Engineering Intern")
+    conc = synthesize_conclusion_section("Hypersence Technology", clusters)
     assert "invaluable" not in conc.lower()
