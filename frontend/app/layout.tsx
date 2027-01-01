@@ -124,7 +124,7 @@ const jsonLdData = {
       featureList: [
         "Logbook capture by camera, scan, PDF or Word upload",
         "Handwriting extraction with unclear words highlighted for review",
-        "Four-chapter report following the LASUSTECH guideline",
+        "Four-chapter SIWES technical report",
         "Section editor with autosave and version history",
         "Word and PDF export",
       ],

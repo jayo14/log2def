@@ -74,7 +74,7 @@ export const FAQS = [
   },
   {
     q: 'Will it match my school’s format?',
-    a: 'Reports follow the four-chapter LASUSTECH guideline: A4, Times New Roman 12pt and 1.5 line spacing. If your school asks for something different, download the Word file and adjust it.',
+    a: 'Every report uses one four-chapter SIWES layout: A4, Times New Roman 12pt and 1.5 line spacing. It was first built for LASUSTECH, so the title page carries that logo. At another school, replace the logo and adjust the layout in the Word file.',
   },
   {
     q: 'When do I pay?',
@@ -85,7 +85,7 @@ export const FAQS = [
     a: 'Yes. Every section opens in an editor and saves as you type. If you regenerate the report, the sections you edited stay as you left them.',
   },
   {
-    q: 'Is this an official LASUSTECH service?',
+    q: 'Is this an official university service?',
     a: 'No. Log2Def is independent and does not replace your department’s submission process. Review the report with your supervisor.',
   },
 ];
