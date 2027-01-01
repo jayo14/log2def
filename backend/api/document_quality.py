@@ -10,6 +10,7 @@ from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Pt
 from docx.oxml.ns import qn
+from .institutions import project_is_lasustech
 from .templates import LASUSTECH_CS_V2, get_template_spec
 
 
@@ -706,7 +707,10 @@ def validate_docx_artifact(report, path):
         elif tag == qn('w:sectPr'):
             section_index += 1
 
-    if len(cover_images) != 1:
+    # Only LASUSTECH's logo is bundled, so other schools' covers may have none.
+    if not project_is_lasustech(report.project):
+        pass
+    elif len(cover_images) != 1:
         _logo_issue = _issue(
             "cover_logo_missing_or_multiple",
             f"Cover must contain exactly one logo image, found {len(cover_images)}.",

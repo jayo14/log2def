@@ -27,6 +27,7 @@ else:
     Report = object
     ReportSection = object
 from .document_quality import QualityGateError
+from .institutions import project_is_lasustech
 
 
 class SimpleHTMLDocxParser(HTMLParser):
@@ -774,6 +775,14 @@ def document_node_to_html(node: dict) -> str:
     return text + children
 
 
+def remove_institution_logo(html: str) -> str:
+    """Drop the bundled LASUSTECH logo, and keep any image the student added."""
+    return re.sub(
+        r'<img\b[^>]*(?:/api/institutions/|institution-cover-logo|alt="Lagos State University of Science)[^>]*>',
+        '', html, flags=re.IGNORECASE,
+    )
+
+
 def get_export_filename(project, fmt: str) -> str:
     """
     Constructs the standardized export filename:
@@ -849,6 +858,7 @@ def generate_docx_report(report: Report, enforce_quality: bool = True, toc_pages
     # Institution logo is a template-level asset (students cannot change it).
     template_snapshot = report.template_snapshot if isinstance(report.template_snapshot, dict) else {}
     logo_cfg = (template_snapshot.get("institution_asset", {}) or {}).get("logo", {}) or {}
+    uses_lasustech_logo = project_is_lasustech(report.project)
 
     # Configure base Normal style
     normal_style = doc.styles['Normal']
@@ -890,7 +900,7 @@ def generate_docx_report(report: Report, enforce_quality: bool = True, toc_pages
         for section in model.get("sections", []):
             rendered = [document_node_to_html(node) for node in section.get("nodes", [])]
             content = "".join(rendered)
-            if section.get('key') == 'title_page' and '/api/institutions/' not in content:
+            if section.get('key') == 'title_page' and uses_lasustech_logo and '/api/institutions/' not in content:
                 content = logo_img + content
             all_sections.append(SimpleNamespace(
                 section_key=section.get("key", ""),
@@ -917,7 +927,8 @@ def generate_docx_report(report: Report, enforce_quality: bool = True, toc_pages
 
     if cover_sec:
         parser = SimpleHTMLDocxParser(doc, default_align=WD_ALIGN_PARAGRAPH.CENTER, logo_cfg=logo_cfg, compact_cover=True)
-        parser.feed(cover_sec.content or "")
+        cover_html = cover_sec.content or ""
+        parser.feed(cover_html if uses_lasustech_logo else remove_institution_logo(cover_html))
 
     # --- SECTION 2: PRELIMINARY PAGES (Title Page to TOC) ---
     if prelim_secs:

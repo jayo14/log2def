@@ -16,6 +16,7 @@ from .templates import (
     get_template_spec, ensure_default_template_in_db, ensure_v2_template_in_db,
     LASUSTECH_STANDARD_V1, LASUSTECH_CS_V2,
 )
+from .institutions import LASUSTECH_NAME, is_lasustech, stated_name
 from .report_clustering import (
     cluster_logbook_entries,
     synthesize_scope_section,
@@ -77,8 +78,10 @@ def get_cached_logo_data_uri(logo_path_str: str) -> str:
     return ""
 
 
-def institution_logo_block(spec: Dict[str, Any], institution_code: str = "lasustech") -> str:
+def institution_logo_block(spec: Dict[str, Any], institution_code: str = "lasustech", university_name: str = "") -> str:
     """Return a centred paragraph containing the institution logo for a report cover.
+
+    Empty for other schools: only LASUSTECH's logo is available.
 
     The logo asset is resolved from template ``institution_asset.logo`` config so
     another institution's logo can be added without code changes. Students cannot
@@ -88,6 +91,8 @@ def institution_logo_block(spec: Dict[str, Any], institution_code: str = "lasust
     """
     from .templates import resolve_institution_logo_path
 
+    if not is_lasustech(university_name):
+        return ""
     logo = (spec.get("institution_asset", {}) or {}).get("logo", {}) or {}
     logo_path = resolve_institution_logo_path(spec)
     _require_logo_in_ci(Path(settings.BASE_DIR), logo_path)
@@ -171,6 +176,27 @@ def resolve_college(college_val: str) -> tuple[str, bool]:
     return "COLLEGE OF INFORMATION AND COMMUNICATION TECHNOLOGY (ICT)", True
 
 
+def resolve_school(project) -> tuple[str, str, bool]:
+    """College, university and whether the college needs confirming, for the title page.
+
+    LASUSTECH colleges are matched to its confirmed list. Other schools are printed
+    as the student typed them, and left out if they were not given.
+    """
+    college = getattr(project, "college", "") or getattr(project, "faculty_school", "") or getattr(project, "faculty_or_college", "")
+    university = getattr(project, "university_name", "")
+    if is_lasustech(university):
+        confirmed, needs_confirm = resolve_college(college)
+        return confirmed, LASUSTECH_NAME.upper(), needs_confirm
+    return stated_name(college).upper(), stated_name(university).upper(), False
+
+
+def has_wrong_school(project, title_page_html: str) -> bool:
+    """True when a saved title page carries LASUSTECH's identity for another school."""
+    if is_lasustech(getattr(project, "university_name", "")):
+        return False
+    return "/api/institutions/" in title_page_html or LASUSTECH_NAME.upper() in title_page_html.upper()
+
+
 def format_month_range(start: str, end: str) -> str:
     """Format start and end dates into Month Year range like JULY 2026 – SEPTEMBER 2026."""
     if not start or not end:
@@ -208,8 +234,8 @@ def format_duration_summary(duration: str) -> str:
 
 def render_title_page_html(project: ReportProject, start: str = "", end: str = "", duration: str = "", use_ai: bool = True) -> str:
     """Render the exact Document B cover page layout: logo at top, A TECHNICAL REPORT ON, UNDERTAKEN AT, BY, DEGREE, DURATION."""
-    logo_html = institution_logo_block(LASUSTECH_CS_V2, institution_code="lasustech")
-    college, needs_confirm = resolve_college(getattr(project, "college", "") or getattr(project, "faculty_school", "") or getattr(project, "faculty_or_college", ""))
+    logo_html = institution_logo_block(LASUSTECH_CS_V2, university_name=getattr(project, "university_name", ""))
+    college, university, needs_confirm = resolve_school(project)
     degree, dept = resolve_degree_and_programme(getattr(project, "degree", ""), getattr(project, "department", ""), getattr(project, "programme", ""))
     student_name = (getattr(project, "full_name", "") or "").upper()
     matric = getattr(project, "matric_number", "") or ""
@@ -262,7 +288,7 @@ def render_title_page_html(project: ReportProject, start: str = "", end: str = "
                     org_addr = clean_address_spacing(ai_data["org_addr"])
                 if ai_data.get("dept"):
                     dept = ai_data["dept"].upper()
-                if ai_data.get("college"):
+                if college and ai_data.get("college"):
                     college = ai_data["college"].upper()
                 if ai_data.get("degree"):
                     degree = ai_data["degree"].upper()
@@ -272,6 +298,12 @@ def render_title_page_html(project: ReportProject, start: str = "", end: str = "
                     dur_summary = ai_data["dur_summary"].upper()
         except Exception as exc:
             logger.debug(f"AI cover page refinement fallback to deterministic: {exc}")
+
+    school_html = ""
+    if college:
+        school_html += f'<p style="font-size: 11pt; font-weight: bold; margin: 0 0 2pt 0;">COLLEGE: {escape(college)}{needs_confirm_badge}</p>\n'
+    if university:
+        school_html += f'<p style="font-size: 11pt; font-weight: bold; margin: 4pt 0 2pt 0; text-transform: uppercase;">{escape(university)}</p>\n'
 
     return f"""<div style="text-align: center; font-family: 'Times New Roman', serif; padding: 0; line-height: 1.2;">
 {logo_html}
@@ -288,9 +320,7 @@ def render_title_page_html(project: ReportProject, start: str = "", end: str = "
 <p style="font-size: 11pt; font-weight: bold; margin: 0 0 8pt 0;">MATRIC NO: {matric}</p>
 
 <p style="font-size: 11pt; font-weight: bold; margin: 0 0 2pt 0;">DEPARTMENT: {dept}</p>
-<p style="font-size: 11pt; font-weight: bold; margin: 0 0 2pt 0;">COLLEGE: {college}{needs_confirm_badge}</p>
-<p style="font-size: 11pt; font-weight: bold; margin: 4pt 0 2pt 0; text-transform: uppercase;">LAGOS STATE UNIVERSITY OF SCIENCE AND TECHNOLOGY</p>
-<p style="font-size: 10pt; font-weight: bold; margin: 4pt 0 2pt 0; text-transform: uppercase;">IN PARTIAL FULFILMENT OF THE REQUIREMENTS FOR THE AWARD OF</p>
+{school_html}<p style="font-size: 10pt; font-weight: bold; margin: 4pt 0 2pt 0; text-transform: uppercase;">IN PARTIAL FULFILMENT OF THE REQUIREMENTS FOR THE AWARD OF</p>
 <p style="font-size: 11pt; font-weight: bold; margin: 0 0 10pt 0; text-transform: uppercase;">{degree} IN {dept}</p>
 
 <p style="font-size: 11pt; font-weight: bold; margin: 0 0 2pt 0;">DURATION: {month_duration}</p>
@@ -302,7 +332,7 @@ def render_title_page_text(project: ReportProject, start: str = "", end: str = "
     """Render Document B plain text title page with proper headings, labels, and metadata."""
     clean_addr = clean_address_spacing(project.organization_address or getattr(project, "company_address", "") or "")
     degree, dept = resolve_degree_and_programme(getattr(project, "degree", ""), getattr(project, "department", ""), getattr(project, "programme", ""))
-    college, _ = resolve_college(getattr(project, "college", "") or getattr(project, "faculty_school", "") or "")
+    college, university, _ = resolve_school(project)
     student_name = (project.full_name or "").upper()
     matric = project.matric_number or ""
     org_name = (project.organization_name or getattr(project, "company_name", "") or "").upper()
@@ -323,8 +353,8 @@ def render_title_page_text(project: ReportProject, start: str = "", end: str = "
         f"MATRIC NO: {matric}",
         "",
         f"DEPARTMENT: {dept}",
-        f"COLLEGE: {college}",
-        "LAGOS STATE UNIVERSITY OF SCIENCE AND TECHNOLOGY",
+        *([f"COLLEGE: {college}"] if college else []),
+        *([university] if university else []),
         "IN PARTIAL FULFILMENT OF THE REQUIREMENTS FOR THE AWARD OF",
         f"{degree} IN {dept}",
         "",
@@ -379,7 +409,7 @@ def build_rule_based_section_content(
 
     # Front matter
     if section_key == "cover":
-        _logo_html = institution_logo_block(LASUSTECH_STANDARD_V1, institution_code="lasustech")
+        _logo_html = institution_logo_block(LASUSTECH_STANDARD_V1, university_name=getattr(project, "university_name", ""))
         content = f"""
 <div style="text-align: center;">
 {_logo_html}
@@ -402,7 +432,7 @@ def build_rule_based_section_content(
 </div>
 """
     elif section_key == "title_page":
-        _logo_html = institution_logo_block(LASUSTECH_STANDARD_V1, institution_code="lasustech")
+        _logo_html = institution_logo_block(LASUSTECH_STANDARD_V1, university_name=getattr(project, "university_name", ""))
         content = f"""
 <div style="text-align: center;">
 {_logo_html}
@@ -1319,7 +1349,9 @@ def _generate_v2_report(project: ReportProject, report: Report | None, force_all
     conclusion_text = synthesize_conclusion_section(clean_org_name, clusters)
 
     # Section 4.3: Recommendations
-    recs_text = synthesize_recommendations_section(clean_org_name, challenges=ch_text, intake=intake)
+    recs_text = synthesize_recommendations_section(
+        clean_org_name, challenges=ch_text, intake=intake, university_name=getattr(project, "university_name", "")
+    )
 
     toc_lines = [
         "Title Page ........................................................................ i",
@@ -1474,7 +1506,8 @@ def _generate_v2_report(project: ReportProject, report: Report | None, force_all
                     existing_sec.source_links = [fid for fid in existing_sec.source_links if fid in valid_ids]
                     existing_sec.save(update_fields=["source_links", "updated_at"])
                 continue
-            if existing_sec.content and len(existing_sec.content.strip()) > 30:
+            stale_title = key == "title_page" and has_wrong_school(project, existing_sec.content or "")
+            if not stale_title and existing_sec.content and len(existing_sec.content.strip()) > 30:
                 linked_facts = confirmed_section_facts(key)
                 valid_ids = set(Fact.objects.filter(project=project, id__in=existing_sec.source_links).values_list("id", flat=True))
                 if set(existing_sec.source_links) != valid_ids or not existing_sec.source_links:
