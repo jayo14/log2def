@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 export const metadata: Metadata = {
   title: 'Create Account',
   description:
-    'Join Log2Def to transform your industrial training logbook photos into academic technical reports and prepare for your oral defense.',
+    'Create a Log2Def account and turn your SIWES logbook photos into an editable technical report.',
   alternates: {
     canonical: '/register',
   },
