@@ -116,7 +116,17 @@ export default function RegisterPage() {
             aria-describedby={submitted && !agreed ? 'agree-error' : undefined}
             onChange={(e) => setAgreed(e.target.checked)}
           />
-          I agree to the terms and privacy policy, and I’ll verify all generated content before submission.
+          <span>
+            I agree to the{' '}
+            <Link href="/terms" target="_blank">
+              terms
+            </Link>{' '}
+            and{' '}
+            <Link href="/privacy" target="_blank">
+              privacy policy
+            </Link>
+            , and I’ll verify all generated content before submission.
+          </span>
         </label>
         {submitted && !agreed && (
           <p className="au-error" id="agree-error">
