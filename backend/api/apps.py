@@ -11,6 +11,8 @@ class ApiConfig(AppConfig):
     name = 'api'
 
     def ready(self):
+        from . import file_cleanup  # noqa: F401  (registers delete signals)
+
         # Startup / CI check: ensure the institution logo asset is present
         from .templates import get_template_spec, resolve_institution_logo_path
         spec = get_template_spec(code="lasustech", version="2.0.0")

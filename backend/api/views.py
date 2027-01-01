@@ -600,17 +600,7 @@ class ReportImageDetailView(views.APIView):
     def delete(self, request, project_id, image_id):
         project = get_user_project(request.user, project_id)
         image = get_object_or_404(ReportImage, project=project, pk=image_id)
-        orig_key = image.original_file.name if image.original_file else None
-        proc_key = image.processed_file.name if image.processed_file else None
         image.delete()
-        try:
-            from .storage import delete_object
-            if orig_key:
-                delete_object(orig_key)
-            if proc_key:
-                delete_object(proc_key)
-        except Exception:
-            pass
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

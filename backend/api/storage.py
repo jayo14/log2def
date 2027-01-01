@@ -165,3 +165,39 @@ def delete_object(key: str) -> bool:
     except Exception as e:
         logger.error(f"Error deleting object {key} from {bucket}: {e}")
         return False
+
+
+def delete_prefix(prefix: str) -> bool:
+    """
+    Deletes every object under a folder-like prefix. The prefix must end in "/".
+    Returns False, and logs, if anything could not be removed.
+    """
+    if not prefix.strip("/") or not prefix.endswith("/"):
+        raise ValueError("delete_prefix needs a non-empty prefix ending in '/'")
+    s3 = get_s3_client()
+    if not s3:
+        return False
+    bucket = get_bucket_name()
+    try:
+        pages = s3.get_paginator('list_objects_v2').paginate(Bucket=bucket, Prefix=prefix)
+        keys = [item['Key'] for page in pages for item in page.get('Contents', [])]
+    except Exception as e:
+        logger.error(f"Error listing {prefix} in {bucket}: {e}")
+        return False
+
+    failed = []
+    for start in range(0, len(keys), 1000):
+        batch = keys[start:start + 1000]
+        try:
+            result = s3.delete_objects(
+                Bucket=bucket,
+                Delete={'Objects': [{'Key': key} for key in batch], 'Quiet': True},
+            )
+            retry = [error['Key'] for error in result.get('Errors', [])]
+        except Exception:
+            # Some S3-compatible providers do not support batch deletes.
+            retry = batch
+        failed += [key for key in retry if not delete_object(key)]
+    if failed:
+        logger.error(f"Could not delete {len(failed)} object(s) under {prefix}")
+    return not failed
