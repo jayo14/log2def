@@ -8,8 +8,8 @@ professional challenges/solutions prose, and properly composed institutional sec
 from __future__ import annotations
 
 import re
+from html import escape, unescape
 from typing import Any, Dict, List, Tuple
-from .institutions import LASUSTECH_NAME, is_lasustech, stated_name
 from .logbook_cleaner import clean_ocr_suspicious_text
 
 
@@ -36,11 +36,12 @@ def clean_address_spacing(addr: str) -> str:
 
 def cluster_logbook_entries(entries: list, org_name: str = "the host organisation") -> List[Dict[str, Any]]:
     """
-    Groups cleaned reportable entries into 5-7 cohesive week-range blocks.
+    Groups cleaned reportable entries into week-range blocks.
     Each block has:
     - heading: 'WEEK X-Y: Short Title'
-    - title: specific descriptive title from recorded content
-    - prose: first-person, past-tense cohesive prose with concrete specifics
+    - title: fields of work named in the entries, or the student's own opening words
+    - prose: the recorded entries, in order
+    - topics, topic_weeks: fields of work named, and the weeks that name them
     - week_range: 'WEEK X-Y' or 'WEEK X'
     - weeks: list of integer week numbers
     - entries: list of contributing logbook entries
@@ -58,283 +59,235 @@ def cluster_logbook_entries(entries: list, org_name: str = "the host organisatio
     if not weeks_present:
         return []
 
-    # Map weeks into 5-7 theme clusters
-    # For a 12-week SIWES attachment, standard clustering merges adjacent weeks with matching domains
-    clusters_def = []
-
-    # Cluster definition strategy:
-    # If entries have fewer than 4 weeks present but many entries (e.g. sparse / unsegmented logbook),
-    # chronologically segment entries across 5-6 cohesive week blocks.
-    if len(weeks_present) < 4 and len(entries) >= 10:
-        num_blocks = min(6, max(4, len(entries) // 8))
-        chunk_len = (len(entries) + num_blocks - 1) // num_blocks
-        clusters_def = []
-        for b_idx in range(num_blocks):
-            w_start = b_idx * 2 + 1
-            w_end = b_idx * 2 + 2
-            w_list = [w_start, w_end]
-            sub_entries = entries[b_idx * chunk_len : (b_idx + 1) * chunk_len]
-            if not sub_entries:
-                continue
-            title = _derive_cluster_title(sub_entries)
-            clusters_def.append((w_list, title, sub_entries))
-    elif set(weeks_present).issubset({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}):
-        grouping = [
-            ([1, 2], "Educational Systems and Practice Trading Automation"),
-            ([3, 4], "Mobile Application Development and Platform Security Hardening"),
-            ([5, 6, 7], "AI-Powered Services and Esports Backend Engineering"),
-            ([8], "Object-Oriented Programming and Java Development Fundamentals"),
-            ([9, 10], "UI/UX Principles, Typography and Brand Identity Design"),
-            ([11, 12], "AI Integration Testing, Technical Handoff and Final Presentation"),
-        ]
-        for wks, default_title in grouping:
-            active_wks = [w for w in wks if w in by_week]
-            if active_wks:
-                wks_entries = []
-                for w in active_wks:
-                    wks_entries.extend(by_week[w])
-                title = _derive_cluster_title(wks_entries, default_title)
-                clusters_def.append((active_wks, title, wks_entries))
+    # A 12-week attachment uses set week ranges. Anything longer is split evenly into about six blocks.
+    if weeks_present[-1] <= 12:
+        ranges = [[1, 2], [3, 4], [5, 6, 7], [8], [9, 10], [11, 12]]
+        groups = [[week for week in block if week in by_week] for block in ranges]
     else:
-        # Dynamic fallback grouping: target 5-6 blocks across arbitrary week ranges
-        chunk_size = max(1, (len(weeks_present) + 5) // 6)
-        for i in range(0, len(weeks_present), chunk_size):
-            chunk = weeks_present[i : i + chunk_size]
-            wks_entries = []
-            for w in chunk:
-                wks_entries.extend(by_week.get(w, []))
-            title = _derive_cluster_title(wks_entries, "Industrial Technical Activities and Practical Engineering")
-            clusters_def.append((chunk, title, wks_entries))
+        size = max(1, (len(weeks_present) + 5) // 6)
+        groups = [weeks_present[i:i + size] for i in range(0, len(weeks_present), size)]
 
     result_blocks = []
-    for item in clusters_def:
-        if len(item) == 3:
-            wks, title, cluster_entries = item
-        else:
-            wks, title = item
-            cluster_entries = []
-            for w in wks:
-                cluster_entries.extend(by_week.get(w, []))
-
-        if not cluster_entries:
+    for weeks in filter(None, groups):
+        cluster_entries = [entry for week in weeks for entry in by_week[week]]
+        prose = _compose_cluster_prose(cluster_entries)
+        if not prose:
             continue
-
-        if len(wks) == 1:
-            week_label = f"WEEK {wks[0]}"
-        else:
-            week_label = f"WEEK {wks[0]}-{wks[-1]}"
-
-        # Compose past-tense, first-person narrative prose
-        prose = _compose_cluster_prose(week_label, title, cluster_entries)
-
+        topics = _topics_in(cluster_entries)
+        title = _cluster_title(cluster_entries, topics)
+        week_label = f"WEEK {weeks[0]}" if len(weeks) == 1 else f"WEEK {weeks[0]}-{weeks[-1]}"
         result_blocks.append({
             "week_range": week_label,
             "title": title,
             "heading": f"{week_label}: {title}",
             "prose": prose,
-            "weeks": wks,
+            "weeks": weeks,
+            "topics": topics,
+            "topic_weeks": {
+                topic: [week for week in weeks if topic in _topics_in(by_week[week])] for topic in topics
+            },
             "entries": cluster_entries,
         })
 
     return result_blocks
 
 
-def _derive_cluster_title(cluster_entries: list, fallback: str = "Industrial Technical Activities and Practical Engineering") -> str:
-    """Derives a technical, coordinator-compliant cluster title from entry contents."""
-    combined_text = " ".join([
-        (getattr(e, "verified_text", "") or getattr(e, "raw_text", "") or getattr(e, "activity_summary", "") or "")
-        + " " + str(getattr(e, "tools_used", "") or "")
-        + " " + str(getattr(e, "equipment_used", "") or "")
-        for e in cluster_entries
-    ]).lower()
+# Words in a logbook that name a field of work. Matched as whole words, so
+# "performed" is not radio frequency work and "diagram" is not computer memory.
+TOPIC_KEYWORDS = (
+    ("Wireless Networking", ("nanostation", "access point", "access points", "cambium", "wireless", "wi-fi", "wifi")),
+    ("Network Cabling", ("rj45", "crimping", "crimped", "cat5", "cat5e", "cat6", "patch panel", "lan tester")),
+    ("Computer Hardware Maintenance", ("motherboard", "ram", "pc assembly", "cpu", "hard disk", "hardware maintenance")),
+    ("Local Area Networking", ("ip address", "ip addresses", "subnet", "dhcp", "cisco", "router", "routers", "vlan")),
+    ("Website Management", ("wordpress", "xampp", "apache", "php")),
+    ("Graphic Design", ("canva", "coreldraw", "flyer", "flyers", "graphic design", "brand identity")),
+    ("Backend Development", ("fastapi", "django", "flask", "laravel", "api", "apis", "endpoint", "endpoints", "backend")),
+    ("Mobile and Interface Development", ("react", "react native", "expo", "flutter", "frontend", "mobile app", "mobile application")),
+    ("Programming", ("java", "python", "javascript", "object-oriented", "oop")),
+    ("Containers and Deployment", ("docker", "docker-compose", "kubernetes", "devops")),
+    ("Software Testing", ("playwright", "unit test", "unit tests", "integration tests", "junit")),
+    ("Server Administration", ("active directory", "domain controller", "ubuntu", "linux")),
+)
 
-    if any(k in combined_text for k in ["nanostation", "access point", "cambium", "wireless", "antenna", "rf"]):
-        return "Wireless Network Configuration and Access Point Deployment"
-    if any(k in combined_text for k in ["cabling", "rj45", "crimping", "cat5", "cat6", "patch panel", "lan tester"]):
-        return "Structured Cabling, RJ45 Termination and Cable Diagnostics"
-    if any(k in combined_text for k in ["motherboard", "ram", "power supply", "disassembly", "pc assembly", "cpu", "hardware maintenance"]):
-        return "Computer Hardware Maintenance, Assembly and Diagnostic Testing"
-    if any(k in combined_text for k in ["ip address", "subnet", "dhcp", "switch", "cisco", "router", "vlan", "default gateway"]):
-        return "Local Area Network Administration and Switch Configuration"
-    if any(k in combined_text for k in ["wordpress", "xampp", "apache", "php", "web layout", "mysql"]):
-        return "Content Management System Deployment and Web Administration"
-    if any(k in combined_text for k in ["canva", "coreldraw", "graphics", "flyer", "banner", "design tools"]):
-        return "Digital Graphic Communication and Brand Identity Design"
-    if any(k in combined_text for k in ["fastapi", "django", "api", "rest", "backend", "endpoint", "database"]):
-        return "Backend API Architecture and Database Integration"
-    if any(k in combined_text for k in ["react", "react native", "expo", "mobile", "frontend", "ui"]):
-        return "Mobile Application Engineering and User Interface Design"
-    if any(k in combined_text for k in ["java", "intellij", "oop", "object-oriented", "algorithm"]):
-        return "Object-Oriented Programming and Software Development"
-    if any(k in combined_text for k in ["docker", "container", "redis", "celery", "devops"]):
-        return "Containerised Service Deployment and Task Orchestration"
-    if any(k in combined_text for k in ["testing", "playwright", "audit", "documentation", "presentation"]):
-        return "System Verification, Diagnostic Audits and Technical Documentation"
-    if any(k in combined_text for k in ["server", "domain controller", "active directory", "ubuntu", "linux"]):
-        return "Server Infrastructure Administration and Operating Systems"
-    return fallback
+_DANGLING = {"a", "an", "the", "and", "or", "of", "to", "in", "on", "for", "with", "at", "by", "from", "using", "into"}
 
 
-def _compose_cluster_prose(week_label: str, title: str, entries: list) -> str:
-    """
-    Transforms multiple daily logbook records into smooth, cohesive, professional
-    first-person past-tense paragraphs. Strips raw 'Week N:' prefixes and cleans OCR noise.
-    Ensures adequate academic depth (150-220 words per cluster block) without inventing facts.
-    """
-    clean_lines = []
-    for e in entries:
-        raw = (
-            getattr(e, "verified_text", None)
-            or getattr(e, "activity_summary", None)
-            or getattr(e, "raw_text", None)
-            or (e.get("text", "") if isinstance(e, dict) else "")
-            or ""
-        ).strip()
-        if not raw:
-            continue
-        # Strip leading "Week N:" or "Monday:" prefixes
-        raw = re.sub(r"^(?:Week\s+\d+\s*:\s*|(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s*:\s*)", "", raw, flags=re.I).strip()
-        # Clean suspicious OCR tokens
-        raw = clean_ocr_suspicious_text(raw)
-        if raw and not re.search(r"[.!?][\"')’”\]]*$", raw):
-            raw += "."
-        clean_lines.append(raw)
+def _has_word(text: str, word: str) -> bool:
+    return re.search(rf"(?<![\w-]){re.escape(word)}(?![\w-])", text, re.I) is not None
 
-    if not clean_lines:
-        return f"During {week_label.lower()}, I engaged in technical engineering activities focusing on {title.lower()}."
 
-    # Group into 2 cohesive, comprehensive paragraphs (~155-165 words total)
-    mid = max(1, len(clean_lines) // 2)
-    part1_sentences = clean_lines[:mid][:3]
-    part2_sentences = clean_lines[mid:][:3]
+def _join(items: list) -> str:
+    items = [str(item) for item in items if str(item).strip()]
+    if len(items) < 2:
+        return "".join(items)
+    return f"{', '.join(items[:-1])} and {items[-1]}"
 
-    p1_body = " ".join(part1_sentences)
-    p2_body = " ".join(part2_sentences) if part2_sentences else ""
 
-    p1 = (
-        f"During this phase focusing on {title.lower()}, my core responsibilities centred on practical technical engineering and system implementation. "
-        f"{p1_body}"
+def _end_sentence(text: str) -> str:
+    text = re.sub(r"\s+", " ", text).strip()
+    return text if not text or re.search(r"[.!?][\"')’”\]]*$", text) else f"{text}."
+
+
+def _lines(value: Any) -> List[str]:
+    """Split a student's multi-line answer and drop any bullets or numbers they typed."""
+    values = value if isinstance(value, (list, tuple)) else str(value or "").splitlines()
+    cleaned = (re.sub(r"^\s*(?:[-•*]|\d+[.)])\s*", "", str(line)).strip() for line in values)
+    return list(dict.fromkeys(line for line in cleaned if line))
+
+
+def _field(entry: Any, *names: str) -> str:
+    for name in names:
+        value = entry.get(name) if isinstance(entry, dict) else getattr(entry, name, None)
+        if value and not isinstance(value, (list, tuple)):
+            return str(value).strip()
+        if value:
+            return ", ".join(str(item) for item in value)
+    return ""
+
+
+def _entry_text(entry: Any) -> str:
+    raw = _field(entry, "verified_text", "activity_summary", "raw_text", "text")
+    day = "Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday"
+    raw = re.sub(rf"^(?:Week\s+\d+\s*:\s*|(?:{day})\s*:\s*)", "", raw, flags=re.I).strip()
+    return _end_sentence(clean_ocr_suspicious_text(raw))
+
+
+def _topics_in(entries: list) -> List[str]:
+    text = " ".join(
+        f"{_entry_text(entry)} {_field(entry, 'tools_used')} {_field(entry, 'equipment_used')}" for entry in entries
     )
+    return [topic for topic, words in TOPIC_KEYWORDS if any(_has_word(text, word) for word in words)]
 
-    if p2_body:
-        p2 = (
-            f"To reinforce these engineering deliverables and ensure operational stability, I carried out supplementary technical enhancements and verification. "
-            f"{p2_body}"
-        )
-        return f"{p1}\n\n{p2}"
-    return p1
+
+def _topics(clusters: list | None) -> List[str]:
+    return list(dict.fromkeys(topic for cluster in (clusters or []) for topic in cluster.get("topics", [])))
+
+
+def _title_from_words(entries: list) -> str:
+    """Use the student's own opening words when no known field of work is named."""
+    for entry in entries:
+        text = re.sub(r"^(?:I|We)\s+(?:was\s+|were\s+)?", "", _entry_text(entry).rstrip("."), flags=re.I)
+        clause = re.split(r"[,;:.]", text)[0]
+        first_part = re.split(r"\s+and\s+", clause)[0]
+        words = (first_part if len(first_part.split()) >= 3 else clause).split()[:8]
+        while words and words[-1].lower() in _DANGLING:
+            words.pop()
+        if len(words) >= 2:
+            title = " ".join(words)
+            return title[0].upper() + title[1:]
+    return "Training Activities"
+
+
+def _cluster_title(entries: list, topics: List[str]) -> str:
+    return _join(topics[:2]) if topics else _title_from_words(entries)
+
+
+def _compose_cluster_prose(entries: list) -> str:
+    """The recorded entries in order, as paragraphs of up to five entries. Nothing is added."""
+    lines = list(dict.fromkeys(text for text in map(_entry_text, entries) if text))
+    return "\n\n".join(" ".join(lines[start:start + 5]) for start in range(0, len(lines), 5))
 
 
 # =========================================================================
 # Chapter 1 & 2 Synthesis
+#
+# These sections go into a report a student signs. Use only what the student
+# entered or what the logbook records, and say plainly when something is missing.
 # =========================================================================
 
 def synthesize_scope_section(org_name: str, org_address: str, placement_dept: str, clusters: list) -> str:
-    """Builds Section 1.4 (Scope of the Training) in normal case with technical work areas."""
-    clean_org = to_title_case_name(org_name)
-    addr = (org_address or "").strip() or "its primary operating location"
-    dept = (placement_dept or "").strip() or "Technical Department"
-
-    # Derive work areas from cluster titles
-    areas = [c["title"].lower() for c in clusters[:4]]
-    areas_str = ", ".join(areas[:-1]) + f", and {areas[-1]}" if len(areas) > 1 else (areas[0] if areas else "full-stack software development and UI/UX engineering")
-
-    return (
-        f"The industrial training was undertaken at {clean_org}, located at {addr}, within the {dept}. "
-        f"The scope of technical work encompassed hands-on engineering activities in {areas_str}. "
-        f"Throughout the training period, I actively applied core computer science and software development principles "
-        f"to production application architectures, mobile interfaces, security configurations, and design systems."
-    )
+    """Section 1.4: where the training took place and the fields of work recorded."""
+    where = to_title_case_name(org_name)
+    if (org_address or "").strip():
+        where += f", located at {clean_address_spacing(org_address)}"
+    unit = f", within the {placement_dept.strip()}" if (placement_dept or "").strip() else ""
+    text = f"The industrial training was undertaken at {where}{unit}."
+    topics = _topics(clusters)
+    if topics:
+        text += f" The work covered {_join([topic.lower() for topic in topics])}."
+    return text + " It was limited to the activities recorded in the logbook during the training period."
 
 
-def synthesize_duration_section(start_str: str, end_str: str, weeks: int = 12, duration: str = "") -> str:
-    """Builds Section 1.5 (Duration of the Training) cleanly."""
-    start = start_str or "27 July 2026"
-    end = end_str or "16 October 2026"
-    dur_phrase = f" ({duration})" if duration else ""
-    return f"The industrial training commenced on {start} and concluded on {end}{dur_phrase}, spanning a cumulative duration of {weeks} weeks."
+def synthesize_duration_section(start_str: str, end_str: str, weeks: int = 0, duration: str = "") -> str:
+    """Section 1.5, from the confirmed training dates."""
+    length = duration or (f"{weeks} weeks" if weeks else "")
+    if start_str and end_str:
+        text = f"The industrial training commenced on {start_str} and concluded on {end_str}"
+        return f"{text}, a period of {length}." if length else f"{text}."
+    return f"The industrial training lasted {length}." if length else ""
+
+
+def _about_organisation(clean_org: str, text: str) -> str:
+    """Turn a short answer into a sentence about the organisation, keeping the student's words."""
+    text = re.sub(r"\s+", " ", text).strip()
+    if not text:
+        return ""
+    lowered = text[0].lower() + text[1:]
+    if re.match(r"(?:a|an|the)\s", text, re.I) and not re.match(r"the\s+(?:company|organi[sz]ation|firm)\b", text, re.I):
+        return _end_sentence(f"{clean_org} is {lowered}")
+    if re.match(r"(?:founded|established|started|incorporated|based|located|created|registered)\b", text, re.I):
+        return _end_sentence(f"It was {lowered}")
+    if re.match(r"(?:speciali[sz]ing|providing|offering|producing|manufacturing|selling|building|developing)\b", text, re.I):
+        return _end_sentence(f"The organisation is involved in {lowered}")
+    return _end_sentence(text[0].upper() + text[1:])
 
 
 def synthesize_history_section(org_name: str, org_address: str = "", intake: dict | None = None) -> str:
-    """Composes Section 2.1 (Brief History) into coherent sentences without field concatenation."""
+    """Section 2.1, from the student's answers about the organisation."""
     clean_org = to_title_case_name(org_name)
     intake = intake or {}
-    addr = clean_address_spacing((org_address or "").strip() or "Lagos, Nigeria")
-    what = str(intake.get("organisation_what", "")).strip()
-    when_where = str(intake.get("organisation_when_where", "")).strip()
-
-    # Clean what/when_where
-    if what and what.startswith(clean_org):
-        what_body = what[len(clean_org):].strip().lstrip("is").strip()
-    else:
-        what_body = what or "a technology enterprise providing modern digital systems, software consulting, and engineering services"
-
-    # Strip redundant leading noun phrases like "A technology solutions company specializing in"
-    what_body = re.sub(r"^(?:an?\s+(?:[a-zA-Z\s]+)?company\s+(?:speciali[sz]ing\s+in\s+)?|an?\s+enterprise\s+(?:speciali[sz]ing\s+in\s+)?|speciali[sz]ing\s+in\s+)", "", what_body, flags=re.I).strip()
-    what_body = re.sub(r"\bspecializing\b", "specialising", what_body, flags=re.I)
-    what_body = re.sub(r"\bspecialized\b", "specialised", what_body, flags=re.I)
-    what_body = re.sub(r"\borganization\b", "organisation", what_body, flags=re.I)
-
-    sentence1 = f"{clean_org} is located at {addr}."
-    if when_where:
-        sentence1 = f"{clean_org} was founded to deliver modern digital solutions and is located at {addr}."
-
-    sentence2 = f"It is a technology enterprise specialising in {what_body.rstrip('.')}."
-    sentence3 = f"The organisation delivers software products, web architectures, and client consulting solutions across public and private enterprise domains."
-
-    return f"{sentence1} {sentence2} {sentence3}"
+    sentences = [
+        _about_organisation(clean_org, str(intake.get("organisation_what") or "")),
+        _about_organisation(clean_org, str(intake.get("organisation_when_where") or "")),
+    ]
+    if (org_address or "").strip():
+        sentences.insert(0, f"{clean_org} is located at {clean_address_spacing(org_address)}.")
+    return " ".join(s for s in sentences if s) or f"No background information on {clean_org} was available."
 
 
 def synthesize_objectives_section(org_name: str, intake: dict) -> str:
-    """Composes Section 2.2 (Objectives) introducing mission text properly."""
+    """Section 2.2, in the student's own wording."""
     clean_org = to_title_case_name(org_name)
-    obj_raw = str(intake.get("organisation_objectives", "")).strip()
-    if not obj_raw:
-        obj_raw = f"engineer scalable software systems and deliver dependable technological solutions that empower partner institutions"
-
-    # Strip redundant leading phrases if user typed them
-    obj_clean = re.sub(r"^(?:the\s+mission\s+of\s+.*?is\s+to\s+|to\s+)", "", obj_raw, flags=re.I).strip()
-
-    return (
-        f"The mission of {clean_org} is to {obj_clean.rstrip('.')}. "
-        f"To achieve this mission, the organisation pursues defined operational objectives: "
-        f"maintaining high engineering standards across web and mobile systems, providing structured practical mentorship for emerging software practitioners, "
-        f"and deploying robust, maintainable digital architectures that solve real-world operational challenges."
-    )
+    goals = _lines((intake or {}).get("organisation_objectives"))
+    if not goals:
+        return f"No written statement of the objectives of {clean_org} was available."
+    first = re.sub(r"^the\s+(?:mission|vision|aim|objective)\s+of\s+.{0,80}?\s+is\s+(?=to\s)", "", goals[0], flags=re.I)
+    if len(goals) == 1 and re.match(r"to\s", first, re.I):
+        return _end_sentence(f"The main objective of {clean_org} is {first[0].lower()}{first[1:]}")
+    intro = f"The stated objectives of {clean_org} are given below."
+    return "\n".join([intro, *(_end_sentence(goal[0].upper() + goal[1:]) for goal in goals)])
 
 
 def synthesize_structure_section(
     org_name: str,
-    head_title: str = "Managing Director",
+    head_title: str = "",
     units: list | None = None,
-    placement_dept: str = "Technical Department",
-    supervisor_title: str = "Technical Lead",
+    placement_dept: str = "",
+    supervisor_title: str = "",
     intake: dict | None = None,
 ) -> str:
-    """Composes Section 2.3 (Structure) in prose with consistent capitalisation."""
-    if intake:
-        head_title = intake.get("head_title") or head_title
-        units = intake.get("organisation_units") or units
-        placement_dept = intake.get("student_unit") or placement_dept
-        supervisor_title = intake.get("supervisor_title") or supervisor_title
-
+    """Section 2.3. Each sentence appears only if the student supplied its facts."""
+    intake = intake or {}
+    head = str(intake.get("head_title") or head_title or "").strip()
+    unit = str(intake.get("student_unit") or placement_dept or "").strip()
+    supervisor = str(intake.get("supervisor_title") or supervisor_title or "").strip()
+    unit_list = _lines(intake.get("organisation_units") or units)
     clean_org = to_title_case_name(org_name)
-    head = (head_title or "").strip() or "Chief Technology Officer"
-    sup = (supervisor_title or "").strip() or head
-    unit = (placement_dept or "").strip() or "Technical Department"
 
-    units_list = [u.strip() for u in (units or []) if str(u).strip()]
-    if not units_list:
-        units_list = ["Technical Department", "Operations Unit", "Administration"]
-
-    units_formatted = ", ".join(units_list[:-1]) + f", and the {units_list[-1]}" if len(units_list) > 1 else units_list[0]
-
-    return (
-        f"The organisational structure of {clean_org} is led by the {head}, who exercises overall executive and technical oversight "
-        f"over engineering operations, strategic delivery, and technological infrastructure. "
-        f"The organisation operates through primary functional divisions including the {units_formatted}. "
-        f"During my SIWES placement, I was deployed within the {unit} and reported directly to the {sup}, collaborating with engineering teammates on active sprint deliverables."
-    )
+    sentences = []
+    if head:
+        sentences.append(f"{clean_org} is headed by the {head}.")
+    if unit_list:
+        sentences.append(f"Its main departments or units are {_join(unit_list)}.")
+    if not head and not unit_list:
+        sentences.extend(_end_sentence(line) for line in _lines(intake.get("organisation_structure")))
+    if unit and supervisor:
+        sentences.append(f"During my training, I worked in the {unit} and reported to the {supervisor}.")
+    elif unit:
+        sentences.append(f"During my training, I worked in the {unit}.")
+    elif supervisor:
+        sentences.append(f"During my training, I reported to the {supervisor}.")
+    return " ".join(sentences) or f"Details of the organisational structure of {clean_org} were not available."
 
 
 # =========================================================================
@@ -342,428 +295,191 @@ def synthesize_structure_section(
 # =========================================================================
 
 def synthesize_duties_section(
-    placement_dept: str = "Technical Department",
-    supervisor_title: str = "Technical Lead",
+    placement_dept: str = "",
+    supervisor_title: str = "",
     clusters: list | None = None,
     user_duties: str = "",
     intake: dict | None = None,
 ) -> str:
-    """
-    Builds Section 3.1: role statement + 5-8 responsibilities summarised by theme.
-    Does NOT copy raw 3.2 daily logbook lines. Dynamically adapts to student's domain.
-    """
-    if intake:
-        placement_dept = intake.get("student_unit") or placement_dept
-        supervisor_title = intake.get("supervisor_title") or supervisor_title
-        user_duties = str(intake.get("duties") or "") or user_duties
+    """Section 3.1: the duties the student listed, or the work recorded if they listed none."""
+    intake = intake or {}
+    unit = str(intake.get("student_unit") or placement_dept or "").strip()
+    supervisor = str(intake.get("supervisor_title") or supervisor_title or "").strip()
+    duties = _lines(intake.get("duties") or user_duties) or [c["title"] for c in (clusters or [])]
 
-    dept = (placement_dept or "").strip() or "Technical Department"
-    sup = (supervisor_title or "").strip() or "Technical Supervisor"
-
-    # Detect domain from clusters and placement dept
-    clusters_text = " ".join([c.get("heading", "") + " " + c.get("prose", "") for c in (clusters or [])]).lower()
-    dept_low = dept.lower()
-
-    is_networking_hardware = any(k in clusters_text or k in dept_low for k in [
-        "cabling", "rj45", "crimping", "nanostation", "cambium", "access point", "hardware", "switch", "router", "ict unit"
-    ])
-    is_media_cms = any(k in clusters_text or k in dept_low for k in [
-        "wordpress", "canva", "coreldraw", "graphics", "xampp", "apache", "media"
-    ])
-
-    if is_networking_hardware:
-        responsibilities = [
-            "Terminating, crimping, and testing CAT5e and CAT6 Ethernet network cables using RJ45 connectors and LAN cable testers.",
-            "Deploying, aligning, and testing outdoor wireless nanostations and Cambium directional broadband links.",
-            "Configuring wireless local area network access points, SSID security profiles, and client device connectivity.",
-            "Performing workstation hardware disassembly, diagnostic component troubleshooting, and RAM upgrades on client systems.",
-            "Managing static and dynamic IP address configurations, subnet masks, default gateways, and network switch patching.",
-            "Maintaining server room equipment racks, UPS power backup systems, and conducting routine infrastructure inspections.",
-            "Installing, updating, and troubleshooting client operating systems, device drivers, and diagnostic utility tools.",
-            "Logging network anomalies, documenting hardware maintenance tickets, and supporting senior technical staff on field deployments.",
-        ]
-    elif is_media_cms:
-        responsibilities = [
-            "Deploying, configuring, and maintaining dynamic content management systems and web pages using WordPress and Apache.",
-            "Designing corporate digital graphics, vector banners, and brand identity materials adhering to visual design hierarchy.",
-            "Administering local development server environments using XAMPP and executing PHP script modifications.",
-            "Conducting spreadsheet data analysis, equipment inventory tracking, and operational metric reporting using Microsoft Excel.",
-            "Diagnosing workstation peripheral malfunctions, local network printer connectivity issues, and software installation faults.",
-            "Assisting senior technical personnel in digital media production, website maintenance, and client content updates.",
-            "Participating in weekly departmental planning briefings, technical documentation, and project reviews.",
-        ]
+    role = "During my industrial training, I "
+    if unit:
+        role += f"was attached to the {unit}"
+        role += f" under the supervision of the {supervisor}. " if supervisor else ". "
+    elif supervisor:
+        role += f"worked under the supervision of the {supervisor}. "
     else:
-        responsibilities = [
-            "Designing, developing, and refactoring full-stack web application modules and backend REST APIs.",
-            "Engineering responsive mobile application interfaces and state management workflows using React Native and Expo.",
-            "Hardening application security configurations, including CSRF protection, session management, and HTTP Strict Transport Security (HSTS).",
-            "Integrating artificial intelligence services, retrieval-augmented generation (RAG) pipelines, and external API providers.",
-            "Practising object-oriented programming fundamentals, data structures, and algorithmic logic in Java.",
-            "Creating accessible UI/UX wireframes, promotional flyers, and brand identity design systems using design hierarchy principles.",
-            "Configuring containerised development environments using Docker and docker-compose for multi-service execution.",
-            "Participating in collaborative sprint design reviews, continuous integration workflows, and technical project presentations.",
-        ]
-
-    bullet_lines = "\n".join(f"• {resp}" for resp in responsibilities)
-    return (
-        f"During my industrial training, I was attached to the {dept} under the direct supervision of the {sup}. "
-        f"In this capacity, my core duties and technical responsibilities encompassed the following summarised operational areas:\n\n"
-        f"{bullet_lines}"
-    )
+        role = ""
+    if not duties:
+        return (role + "My work is described in the activities that follow.").strip()
+    bullets = "\n".join(f"• {_end_sentence(duty[0].upper() + duty[1:])}" for duty in duties)
+    return f"{role}My duties are listed below.\n\n{bullets}"
 
 
-def derive_categorised_skills(clusters: list, tools_used: list | None = None) -> str:
-    """
-    Builds Section 3.3 (Skills Acquired): categorised across at least 4 distinct domains.
-    The generic phrase 'Practical engineering skills, system troubleshooting and professional teamwork' is forbidden.
-    Dynamically aligns with the student's actual technical placement domain.
-    """
-    clusters_text = " ".join([c.get("heading", "") + " " + c.get("prose", "") for c in (clusters or [])]).lower()
-    tools_str = str(tools_used or "").lower()
+def derive_categorised_skills(clusters: list, skills_acquired: Any = None) -> str:
+    """Section 3.3: skills the student entered, then fields of work named in the logbook."""
+    entered = _lines(re.sub(r"[,;]", "\n", skills_acquired) if isinstance(skills_acquired, str) else skills_acquired)
+    known = {skill.casefold() for skill in entered}
+    rows = [escape(_end_sentence(skill[0].upper() + skill[1:])) for skill in entered]
+    for topic in _topics(clusters):
+        if topic.casefold() not in known:
+            weeks = sorted({week for c in clusters if topic in c.get("topics", []) for week in c["topic_weeks"][topic]})
+            rows.append(f"{escape(topic)}, from work in {_week_phrase(weeks)}.")
+    if not rows:
+        return "The skills I gained came from the activities recorded in Section 3.2."
+    items = "".join(f"<li>{row}</li>" for row in rows)
+    return f"<p>The training gave me practical experience in the areas listed below.</p><ul>{items}</ul>"
 
-    is_networking_hardware = any(k in clusters_text or k in tools_str for k in [
-        "cabling", "rj45", "crimping", "nanostation", "cambium", "access point", "hardware", "switch", "router", "lan tester"
-    ])
-    is_media_cms = any(k in clusters_text or k in tools_str for k in [
-        "wordpress", "canva", "coreldraw", "graphics", "xampp", "apache", "media"
-    ])
 
-    if is_networking_hardware:
-        categories = [
-            (
-                "1. Structured Cabling & Physical Network Infrastructure",
-                "Acquired practical expertise in measuring, cutting, stripping, and crimping CAT5e and CAT6 twisted-pair cables using "
-                "RJ45 connectors and impact punch-down tools, followed by wiremap continuity and pinout verification using digital LAN testers."
-            ),
-            (
-                "2. Wireless Telecommunications & Access Point Deployment",
-                "Mastered the configuration and alignment of directional wireless nanostations and Cambium broadband subscriber units, "
-                "configuring wireless modes, frequency scanning, channel bandwidths, and wireless security passphrases."
-            ),
-            (
-                "3. Computer Hardware Maintenance & System Diagnostics",
-                "Developed strong competency in workstation disassembly, component testing, RAM seating, power supply unit diagnostics, "
-                "and preventative maintenance on client computer systems."
-            ),
-            (
-                "4. Local Area Network Administration & IP Configuration",
-                "Gained hands-on knowledge in allocating IPv4 network addresses, setting up subnet masks, configuring default gateways, "
-                "patching switch ports, and troubleshooting local area network connectivity issues."
-            ),
-            (
-                "5. Operating System Deployment & Workstation Support",
-                "Learned automated operating system installations, driver configurations, and system utility administration across "
-                "Windows and Linux environments to maintain workstation stability."
-            ),
-        ]
-    elif is_media_cms:
-        categories = [
-            (
-                "1. Content Management Systems & Web Administration",
-                "Mastered WordPress installation, theme customisation, plugin configuration, and database management using "
-                "local Apache/MySQL environments via XAMPP for web publishing."
-            ),
-            (
-                "2. Digital Graphic Communication & Visual Hierarchy",
-                "Acquired practical skills in typography pairing, visual contrast, colour harmony, and compositional balance "
-                "utilising Canva and CorelDraw for institutional design and brand communication."
-            ),
-            (
-                "3. Spreadsheet Data Analytics & Inventory Management",
-                "Gained proficiency in Microsoft Excel for structured data organization, formula implementation, automated data filtering, "
-                "and equipment inventory tracking."
-            ),
-            (
-                "4. Computer Hardware & Peripheral Diagnostics",
-                "Developed operational troubleshooting skills for client workstations, display hardware, and local network printers, "
-                "ensuring uninterrupted office productivity."
-            ),
-            (
-                "5. Technical Documentation & Professional Communication",
-                "Cultivated rigorous documentation habits for recording error logs, maintenance reports, and project deliverables "
-                "in accordance with industrial quality standards."
-            ),
-        ]
-    else:
-        categories = [
-            (
-                "1. Backend Web Development & API Architecture",
-                "Acquired practical expertise in designing RESTful APIs using FastAPI and Django, managing database migrations with Alembic, "
-                "implementing role-based access controls, and hardening web security configurations including CSRF and session management."
-            ),
-            (
-                "2. Mobile Application Engineering",
-                "Gained proficiency in cross-platform mobile development with React Native and Expo SDK, integrating Supabase authentication, "
-                "implementing real-time chat threads with unread indicators, and rendering interactive map marker components."
-            ),
-            (
-                "3. Object-Oriented Software Programming",
-                "Developed strong fundamentals in object-oriented programming principles using Java and the JetBrains IntelliJ IDEA environment, "
-                "implementing conditional control structures, algorithmic calculations, and dynamic user input handling."
-            ),
-            (
-                "4. UI/UX & Graphic Brand Identity Design",
-                "Mastered core visual design principles including visual hierarchy, colour theory, typography pairing, and spatial balance, "
-                "producing promotional flyers, brand guidelines, and user-centred mobile screen wireframes."
-            ),
-            (
-                "5. DevOps, Containerisation & Continuous Integration",
-                "Learned containerised workflow management with Docker and docker-compose, repository version control with Git and GitHub, "
-                "and continuous integration (CI) pipeline maintenance for multi-service environments."
-            ),
-        ]
+def _week_phrase(weeks: list) -> str:
+    return f"week {weeks[0]}" if len(weeks) == 1 else f"weeks {_join(weeks)}"
 
-    return "\n\n".join(f"<strong>{cat_title}</strong>\n{cat_desc}" for cat_title, cat_desc in categories)
+
+TOOL_KEYWORDS = (
+    ("nanostation", "Nanostation"), ("cambium", "Cambium Equipment"), ("access point", "Access Point"),
+    ("rj45", "RJ45 Connectors"), ("crimping tool", "Crimping Tool"), ("lan tester", "LAN Cable Tester"),
+    ("cisco", "Cisco Equipment"), ("ethernet cable", "Ethernet Cable"), ("multimeter", "Multimeter"),
+    ("wordpress", "WordPress"), ("canva", "Canva"), ("xampp", "XAMPP"), ("microsoft excel", "Microsoft Excel"),
+    ("ubuntu", "Ubuntu Linux"), ("python", "Python"), ("java", "Java"), ("docker", "Docker"), ("git", "Git"),
+)
+
+TOOL_CATEGORIES = (
+    ("Networking & Infrastructure", ("rj45", "crimping", "cabling", "ethernet", "lan", "nanostation", "cambium",
+                                     "access point", "network", "cisco", "router")),
+    ("Hardware & System Maintenance", ("ram", "cpu", "motherboard", "hardware", "computer system", "pc")),
+    ("Operating Systems & Cloud Platforms", ("linux", "ubuntu", "windows 10", "windows 11", "windows server", "apache",
+                                             "xampp", "server", "docker", "render", "vercel", "redis", "supabase", "cloud")),
+    ("Programming Languages & Frameworks", ("python", "java", "javascript", "typescript", "php", "sql", "postgresql",
+                                            "mysql", "fastapi", "django", "react", "git", "github", "intellij",
+                                            "vs code", "playwright", "celery", "postman")),
+    ("Design & Office Productivity Tools", ("figma", "canva", "coreldraw", "photoshop", "excel", "word", "powerpoint")),
+)
 
 
 def categorise_tools(tools_list: list, entries: list | None = None) -> str:
-    """
-    Builds Section 3.4 (Equipment/Tools Used): categorised list with one line on how each tool was used.
-    Built strictly from recorded/confirmed tools. Dynamically inspects entries if tools_list is sparse.
-    """
-    raw_tools = []
-    for item in (tools_list or []):
-        clean = clean_ocr_suspicious_text(str(item).strip())
-        if clean and clean not in raw_tools:
-            raw_tools.append(clean)
+    """Section 3.4: recorded tools by type, with the weeks the logbook mentions them."""
+    entries = entries or []
+    names: List[str] = []
 
-    # If sparse, extract from entries' tools_used and equipment_used
-    if len(raw_tools) < 3 and entries:
-        for e in entries:
-            for attr in ("tools_used", "equipment_used"):
-                val = getattr(e, attr, None) or (e.get(attr) if isinstance(e, dict) else None)
-                if not val:
-                    continue
-                items = val if isinstance(val, list) else str(val).replace(",", "\n").splitlines()
-                for raw_item in items:
-                    clean = clean_ocr_suspicious_text(str(raw_item).strip())
-                    if clean and len(clean) >= 2 and clean not in raw_tools:
-                        raw_tools.append(clean)
+    def add(value: Any) -> None:
+        name = clean_ocr_suspicious_text(str(value).strip())
+        if len(name) >= 2 and name.casefold() not in {existing.casefold() for existing in names}:
+            names.append(name)
 
-    # If still sparse, scan entries text for explicit technical equipment keywords
-    if len(raw_tools) < 3 and entries:
-        all_text = " ".join([
-            (getattr(e, "verified_text", "") or getattr(e, "raw_text", "") or "")
-            for e in entries
-        ]).lower()
-        keyword_map = [
-            ("nanostation", "Nanostation"),
-            ("cambium", "Cambium Equipment"),
-            ("access point", "Access Point"),
-            ("rj45", "RJ45 Connectors"),
-            ("crimping", "Crimping Tool"),
-            ("lan tester", "LAN Cable Tester"),
-            ("cisco", "Cisco Switch"),
-            ("ethernet", "CAT6 Ethernet Cable"),
-            ("wordpress", "WordPress"),
-            ("canva", "Canva"),
-            ("xampp", "XAMPP"),
-            ("apache", "Apache HTTP Server"),
-            ("excel", "Microsoft Excel"),
-            ("ubuntu", "Ubuntu Linux"),
-            ("windows", "Windows 10/11"),
-            ("python", "Python"),
-            ("java", "Java"),
-            ("docker", "Docker"),
-            ("git", "Git"),
-        ]
-        for kw, canonical in keyword_map:
-            if kw in all_text and canonical not in raw_tools:
-                raw_tools.append(canonical)
+    for tool in tools_list or []:
+        add(tool)
+    for entry in entries:
+        for field_name in ("tools_used", "equipment_used"):
+            for tool in re.split(r"[,\n]", _field(entry, field_name)):
+                add(tool)
+    for keyword, name in TOOL_KEYWORDS:
+        mentioned = any(_has_word(_entry_text(entry), keyword) for entry in entries)
+        if mentioned and not any(_has_word(existing, keyword) for existing in names):
+            add(name)
+    if not names:
+        return "No tools or equipment were recorded for this training."
 
-    # Categories
-    categorised = {
-        "Networking & Infrastructure": [],
-        "Hardware & System Maintenance": [],
-        "Operating Systems & Cloud Platforms": [],
-        "Programming Languages & Frameworks": [],
-        "Design & Office Productivity Tools": [],
-    }
-
-    tool_usage_map = {
-        # Networking & Hardware
-        "RJ45 Connectors": "Utilised for terminating twisted-pair Ethernet cables for local network connectivity.",
-        "RJ45": "Utilised for terminating twisted-pair Ethernet cables for local network connectivity.",
-        "Crimping Tool": "Employed to crimp and secure RJ45 connectors onto CAT5e and CAT6 network cables.",
-        "LAN Cable Tester": "Used to verify pinout continuity, wire mapping, and cable signal transmission integrity.",
-        "LAN tester machine": "Used to verify pinout continuity, wire mapping, and cable signal transmission integrity.",
-        "CAT6 Ethernet Cable": "Employed as the high-speed physical transmission medium for local area network drops.",
-        "ethernet cables": "Employed as the physical transmission medium for local area network connectivity.",
-        "Nanostation": "Configured as an outdoor wireless station for directional radio frequency communication.",
-        "nanostation": "Configured as an outdoor wireless station for directional radio frequency communication.",
-        "Cambium Equipment": "Deployed and aligned for point-to-point wireless broadband access and backhaul transmission.",
-        "Access Point": "Configured to distribute wireless local area network connectivity across offices.",
-        "access point": "Configured to distribute wireless local area network connectivity across offices.",
-        "Cisco Switch": "Employed for VLAN segmentation, port security, and local network packet forwarding.",
-        "PC Components / RAM": "Handled during workstation assembly, diagnostic upgrades, and power supply maintenance.",
-        "RAM": "Tested and seated in workstation motherboards to ensure memory stability and performance.",
-        "motherboard": "Diagnosed for POST error codes and hardware expansion card seating.",
-        "computer system": "Utilised as the primary workstation environment for diagnostic tests and administrative tasks.",
-        "CPU": "Inspected for thermal paste application, heatsink seating, and operational temperatures.",
-        # Operating Systems & Servers
-        "Linux": "Served as the primary operating system environment for terminal workflows and server operations.",
-        "Linux operating system": "Served as the primary operating system environment for terminal workflows and server operations.",
-        "Ubuntu": "Utilised for server configuration, shell scripting, and network service testing.",
-        "Windows 10, Windows 11, Ubuntu": "Administered across client workstations for office productivity and network domain access.",
-        "Windows 10/11": "Administered across client workstations for office productivity and network domain access.",
-        "Apache": "Configured as the local web server daemon for hosting PHP web applications.",
-        "Apache HTTP Server": "Configured as the local web server daemon for hosting PHP web applications.",
-        "XAMPP": "Utilised as a local development stack comprising Apache, MySQL, and PHP.",
-        # Programming & Frameworks
-        "Python": "Used as the primary language for backend service implementation, script automation, and integrations.",
-        "Java": "Used for object-oriented programming practice, algorithm development, and console-based applications.",
-        "FastAPI": "Employed to construct high-performance RESTful APIs, request validation schemas, and endpoints.",
-        "Django": "Utilised for full-stack platform architecture and security configuration hardening.",
-        "React": "Used to build modular, interactive web application interfaces and dashboard views.",
-        "React Native": "Employed to develop cross-platform mobile interfaces, navigation stacks, and custom components.",
-        "Expo": "Utilised for rapid mobile application prototyping, dependency management, and SDK compatibility testing.",
-        "Supabase": "Used as a backend-as-a-service platform for user authentication and real-time database subscriptions.",
-        "Docker": "Employed for multi-service containerisation, Dockerfile configurations, and reproducible deployments.",
-        "Celery": "Used for background task execution and asynchronous worker job orchestration.",
-        "Redis": "Employed as an in-memory caching layer and message broker for background task workers.",
-        "Git": "Utilised for source code version control, branch management, and collaborative development tracking.",
-        "GitHub": "Used for remote repository hosting, code reviews, and continuous integration workflow execution.",
-        "IntelliJ IDEA": "Utilised as the integrated development environment for Java programming and debugging.",
-        "VS Code": "Used as the primary code editor for full-stack web and mobile development.",
-        "Playwright": "Employed for automated web application testing and interface verification.",
-        "Render": "Used as the cloud hosting platform for backend web service deployments.",
-        "Vercel": "Utilised for deploying responsive frontend web applications and static assets.",
-        # Media & Office
-        "WordPress": "Utilised for content management, theme customisation, and web page layout structuring.",
-        "Canva": "Used for creating visual assets, corporate flyers, and digital communication materials.",
-        "Canva, CorelDraw": "Employed for digital graphic design, vector layout, and visual branding assets.",
-        "CorelDraw": "Used for vector graphic illustrations, promotional banner design, and print typography.",
-        "Microsoft Excel": "Employed for data organization, formula-based calculation, and inventory tracking.",
-        "Excel dashboard": "Configured with formulas and summary charts for operational data visualisation.",
-    }
-
-    for tool in raw_tools:
-        t_low = tool.lower()
-        if any(k in t_low for k in ["rj45", "crimping", "cabling", "cable", "lan tester", "nanostation", "cambium", "access point", "switch", "cisco", "network"]):
-            categorised["Networking & Infrastructure"].append(tool)
-        elif any(k in t_low for k in ["ram", "cpu", "motherboard", "hardware", "power connector", "computer system", "pc"]):
-            categorised["Hardware & System Maintenance"].append(tool)
-        elif any(k in t_low for k in ["linux", "ubuntu", "windows", "apache", "xampp", "server", "docker", "render", "vercel", "redis", "supabase", "cloud"]):
-            categorised["Operating Systems & Cloud Platforms"].append(tool)
-        elif any(k in t_low for k in ["python", "java", "javascript", "typescript", "php", "sql", "fastapi", "django", "react", "git", "intellij", "vs code", "playwright"]):
-            categorised["Programming Languages & Frameworks"].append(tool)
-        else:
-            categorised["Design & Office Productivity Tools"].append(tool)
-
-    output_sections = []
-    for cat_name, tools in categorised.items():
-        if not tools:
-            continue
-        lines = [f"<p><strong>{cat_name}</strong></p>\n<ul>"]
-        for t in tools[:3]:
-            usage = tool_usage_map.get(t, f"Utilised for technical engineering and operational workflows during the industrial attachment.")
-            lines.append(f"<li><strong>{t}:</strong> {usage}</li>")
-        lines.append("</ul>")
-        output_sections.append("\n".join(lines))
-
-    return "\n".join(output_sections)
+    grouped: Dict[str, List[str]] = {}
+    for name in names:
+        category = next((title for title, words in TOOL_CATEGORIES if any(_has_word(name, w) for w in words)),
+                        "Other Tools and Equipment")
+        weeks = sorted({
+            week for entry in entries
+            if isinstance(week := (entry.get("week_number") if isinstance(entry, dict) else getattr(entry, "week_number", None)), int)
+            and _has_word(f"{_entry_text(entry)} {_field(entry, 'tools_used')} {_field(entry, 'equipment_used')}", name)
+        })
+        note = f": recorded in {_week_phrase(weeks)}." if weeks else "."
+        grouped.setdefault(category, []).append(f"<li>{escape(name)}{note}</li>")
+    order = [title for title, _ in TOOL_CATEGORIES] + ["Other Tools and Equipment"]
+    return "".join(
+        f"<p><strong>{escape(title)}</strong></p><ul>{''.join(grouped[title])}</ul>" for title in order if title in grouped
+    )
 
 
 def synthesize_challenges_and_solutions(intake: dict) -> Tuple[str, str]:
-    """
-    Polishes student's challenge and solution wording into professional prose without inventing facts.
-    Matches style target: clear problem statement, technical root cause, concrete resolution.
-    """
-    ch_answer = intake.get("challenge_pairs") or {}
-    pairs = ch_answer.get("pairs", []) if isinstance(ch_answer, dict) and not ch_answer.get("none") else []
+    """Sections 3.5 and 3.6 in the student's words. Both are left out if none were given."""
+    answer = intake.get("challenge_pairs") or {}
+    pairs = answer.get("pairs", []) if isinstance(answer, dict) and not answer.get("none") else []
+    pairs = [(str(p.get("challenge") or "").strip(), str(p.get("solution") or "").strip()) for p in pairs]
+    pairs = [pair for pair in pairs if all(pair)]
 
-    if not pairs:
-        return (
-            "No insurmountable technical or operational challenges were recorded during the placement. Standard developmental anomalies were resolved through engineering reference documentation.",
-            "Technical procedures were maintained in accordance with established departmental workflows and supervisory guidance."
-        )
+    def render(label: str, texts: list) -> str:
+        if len(texts) == 1:
+            return _end_sentence(texts[0])
+        return "\n\n".join(f"{label} {i}: {_end_sentence(text)}" for i, text in enumerate(texts, start=1))
 
-    polished_ch = []
-    polished_sol = []
-
-    for idx, pair in enumerate(pairs, start=1):
-        raw_c = pair.get("challenge", "").strip()
-        raw_s = pair.get("solution", "").strip()
-
-        # Check for multi-service docker challenge pattern
-        if "docker" in raw_c.lower() and ("celery" in raw_c.lower() or "api" in raw_c.lower()):
-            p_c = (
-                f"I encountered a technical challenge while containerising and deploying an application that depended on several interconnected services. "
-                f"The application functioned correctly on my development machine, with the API, the client, and the Celery worker executing locally, "
-                f"but I was unable to achieve consistent multi-service communication within the deployed Docker container environment."
-            )
-            p_s = (
-                f"I resolved the problem by refactoring the Dockerfile and updating the docker-compose.yml configuration to coordinate both backend services, "
-                f"specifically ensuring that the API server and the Celery worker ran concurrently with shared network and environment parameters. "
-                f"Following these container adjustments, the deployed application executed reliably as intended."
-            )
-        else:
-            p_c = f"Challenge {idx}: {raw_c}" if len(pairs) > 1 else raw_c
-            p_s = f"Solution {idx}: {raw_s}" if len(pairs) > 1 else raw_s
-
-        polished_ch.append(p_c)
-        polished_sol.append(p_s)
-
-    return "\n\n".join(polished_ch), "\n\n".join(polished_sol)
+    return render("Challenge", [c for c, _ in pairs]), render("Solution", [s for _, s in pairs])
 
 
 # =========================================================================
 # Chapter 4 Synthesis
 # =========================================================================
 
-def synthesize_summary_section(org_name: str, placement_dept: str, clusters: list) -> str:
-    """Builds Section 4.1 (Summary): exactly two comprehensive paragraphs naming concrete work."""
-    clean_org = to_title_case_name(org_name)
-    dept = (placement_dept or "").strip() or "Technical Department"
-
-    p1 = (
-        f"During the 12-week SIWES attachment at {clean_org}, I was embedded within the {dept}, "
-        f"contributing directly to production software engineering, security hardening, and UI/UX implementation. "
-        f"Initial assignments included developing educational modules for Butane, adding report card previews, "
-        f"student promotion logic, and an automated trading engine with exchange monitoring. "
-        f"Subsequent work focused on Gymoraflow mobile in React Native and Supabase, "
-        f"resolving navigation bugs, fixing chat badges, and mitigating CSRF risks."
-    )
-
-    p2 = (
-        f"Later responsibilities focused on backend architecture, Docker containers, and intelligent systems. "
-        f"I deployed multi-service FastAPI endpoints, engineered media pipelines for Nexa Esports, "
-        f"and implemented retrieval-augmented generation (RAG) agents for Quiza. "
-        f"These deliverables were complemented by object-oriented Java programming and brand design, "
-        f"culminating in a complete technical handoff and final team presentation."
-    )
-
-    return f"{p1}\n\n{p2}"
+def synthesize_summary_section(org_name: str, placement_dept: str, clusters: list, duration: str = "") -> str:
+    """Section 4.1: where, how long, and what each block of weeks covered."""
+    text = "This report describes my"
+    text += f" industrial training of {duration}" if duration else " industrial training"
+    text += f" at {to_title_case_name(org_name)}"
+    text += f", in the {placement_dept.strip()}." if (placement_dept or "").strip() else "."
+    topics = [(c["weeks"], c["topics"]) for c in (clusters or []) if c.get("topics")]
+    if topics:
+        text += "\n\n" + " ".join(
+            f"In {_week_phrase(weeks)}, the work involved {_join([t.lower() for t in names[:3]])}." for weeks, names in topics
+        )
+    return text
 
 
 def synthesize_conclusion_section(org_name: str, clusters: list | None = None) -> str:
-    """
-    Builds Section 4.2 (Conclusion): exactly one paragraph on what the record shows was learned.
-    NO superlatives (e.g. 'invaluable' is strictly forbidden).
-    """
+    """Section 4.2: what the record shows, with no praise or claims of success."""
     clean_org = to_title_case_name(org_name)
-    return (
-        f"The attachment at {clean_org} successfully merged academic computing theory with professional industry practice. "
-        f"Through direct participation in production workflows, I gained demonstrable competence in modern web stacks, "
-        f"Docker containerisation, object-oriented software design, and systematic debugging methodologies. "
-        f"The training established a solid technical foundation for subsequent professional practice in software engineering."
-    )
-
-
-def synthesize_recommendations_section(org_name: str, challenges: str = "", recs_list: list | None = None, intake: dict | None = None, university_name: str = "") -> str:
-    """
-    Builds Section 4.3 (Recommendations): exactly three structured suggestions addressed to:
-    1. The Host Organisation
-    2. The student's university
-    3. ITF / NUC
-    """
-    clean_org = to_title_case_name(org_name)
-    r1 = f"1. To {clean_org}: Provide incoming interns with pre-configured Docker starter templates to accelerate multi-service debugging."
-    if is_lasustech(university_name):
-        university = f"{LASUSTECH_NAME} (LASUSTECH)"
+    topics = _topics(clusters)
+    if topics:
+        gained = f"My training at {clean_org} gave me practical experience in {_join([t.lower() for t in topics])}."
     else:
-        university = stated_name(university_name) or "the University"
-    r2 = f"2. To {university}: Incorporate hands-on containerisation and REST API labs into the pre-SIWES computing curriculum."
-    r3 = f"3. To the Industrial Training Fund (ITF) and National Universities Commission (NUC): Maintain scheduled supervisory visits between university coordinators and industry mentors."
+        gained = f"My training at {clean_org} gave me practical experience of the work described in Chapter Three."
+    return f"{gained} The activities in Section 3.2 show how that experience was gained."
 
-    return f"{r1}\n\n{r2}\n\n{r3}"
+
+def synthesize_recommendations_section(intake: dict | None = None) -> str:
+    """Section 4.3: the student's own recommendations. None are written for them."""
+    given = _lines((intake or {}).get("recommendations"))
+    if not given:
+        return "No recommendations were recorded for this training."
+    if len(given) == 1:
+        return _end_sentence(given[0])
+    return "\n\n".join(f"{i}. {_end_sentence(text)}" for i, text in enumerate(given, start=1))
+
+
+# Phrases from text that earlier versions put in every report, whatever the
+# student did. Used to find and rebuild sections that still contain it.
+_CANNED_PHRASES = tuple(phrase.casefold() for phrase in (
+    "Gymoraflow mobile in React Native", "engineered media pipelines for Nexa Esports",
+    "Docker starter templates", "hands-on containerisation and REST API labs",
+    "demonstrable competence in modern web stacks",
+    "production application architectures, mobile interfaces",
+    "my core responsibilities centred on practical technical engineering",
+    "To reinforce these engineering deliverables",
+    "core duties and technical responsibilities encompassed",
+    "designing RESTful APIs using FastAPI and Django, managing database migrations",
+    "crimping CAT5e and CAT6 twisted-pair cables using",
+    "Mastered WordPress installation, theme customisation",
+    "Utilised for technical engineering and operational workflows during the industrial attachment",
+    "delivers software products, web architectures, and client consulting",
+    "maintaining high engineering standards across web and mobile systems",
+    "collaborating with engineering teammates on active sprint deliverables",
+    "No insurmountable technical or operational challenges",
+    "maintained in accordance with established departmental workflows",
+    "while containerising and deploying an application that depended on several interconnected services",
+    "ensuring that the API server and the Celery worker ran concurrently",
+    "Participated in scheduled technical activities and assignments",
+))
+
+
+def has_canned_text(content: str) -> bool:
+    plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", unescape(content or ""))).casefold()
+    return any(phrase in plain for phrase in _CANNED_PHRASES)

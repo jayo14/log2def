@@ -1,4 +1,5 @@
 import os
+from html import unescape
 import sys
 from pathlib import Path
 import pytest
@@ -178,29 +179,27 @@ def test_clustering_and_synthesis():
     clusters = cluster_logbook_entries(entries, org_name="Hypersence Technology")
     assert 5 <= len(clusters) <= 7
 
-    total_words = sum(len(c["prose"].split()) for c in clusters)
-    # 3-3.5 pages target ~900 to 1400 words on real logbook entries
-    assert total_words >= 550, f"Expected substantial word volume for Section 3.2, got {total_words}"
+    # Every recorded entry is kept, and nothing is added around it
+    prose = " ".join(c["prose"] for c in clusters)
+    if isinstance(entries[0], dict):
+        assert all(clean_ocr_suspicious_text(entry["text"]) in prose for entry in entries)
 
     for c in clusters:
         assert c["week_range"].startswith("WEEK ")
         assert "Week " not in c["prose"]  # No 'Week N:' prefixes in prose
 
-    # Skills derivation
+    # Skills come from fields of work the entries name
     skills = derive_categorised_skills(clusters)
-    assert "Practical engineering skills, system troubleshooting and professional teamwork" not in skills
-    assert "1. Backend Web Development & API Architecture" in skills
-    assert "2. Mobile Application Engineering" in skills
-    assert "3. Object-Oriented Software Programming" in skills
-    assert "4. UI/UX & Graphic Brand Identity Design" in skills
-    assert "5. DevOps, Containerisation & Continuous Integration" in skills
+    assert "Backend Development" in skills
+    assert "Mobile and Interface Development" in skills
+    assert "Network Cabling" not in skills
 
     # Tools categorisation
-    tools_str = categorise_tools(["Python", "Docker", "Git", "FastAPI", "Celery", "Figma", "Playwright"])
+    tools_str = unescape(categorise_tools(["Python", "Docker", "Git", "FastAPI", "Celery", "Figma", "Playwright"]))
     assert "Programming Languages & Frameworks" in tools_str
     assert "Operating Systems & Cloud Platforms" in tools_str
     assert "Design & Office Productivity Tools" in tools_str
 
     # Section 4.2 conclusion superlatives
-    conc = synthesize_conclusion_section("Hypersence Technology", "Software Engineering Intern")
+    conc = synthesize_conclusion_section("Hypersence Technology", clusters)
     assert "invaluable" not in conc.lower()

@@ -136,7 +136,7 @@ export default function ViewStepExperience({ ctx }: { ctx: DashboardCtx }) {
                   setNewToolInput('');
                 }
               }}
-              placeholder="e.g. Cisco Packet Tracer, Wireshark, Docker"
+              placeholder="e.g. Multimeter, Microsoft Excel, Microscope"
               style={{ flex: 1, padding: '8px 10px', fontSize: '13px', borderRadius: '8px' }}
             />
             <button

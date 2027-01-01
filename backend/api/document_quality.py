@@ -11,6 +11,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Pt
 from docx.oxml.ns import qn
 from .institutions import project_is_lasustech
+from .report_clustering import has_canned_text
 from .templates import LASUSTECH_CS_V2, get_template_spec
 
 
@@ -376,16 +377,9 @@ def evaluate_report_quality(report, model=None):
                     key,
                 )
 
-        # Section 3.3 must categorise acquired skills across at least 4 distinct domains
-        if key == "ch3_skills":
-            cat_count = len(re.findall(r"(?:^|\n)\s*(?:<strong>)?\s*\d+\.\s+", text))
-            if cat_count < 4:
-                add(
-                    blockers,
-                    "insufficient_skill_domains",
-                    "Section 3.3 must categorise acquired skills across at least 4 distinct technical domains.",
-                    key,
-                )
+        # Text older versions added to every report. Regenerating replaces it.
+        if has_canned_text(text):
+            add(warnings, "sample_text", "This section has standard text that may not match your training. Regenerate the report, or rewrite the section.", key, severity="warning")
         # Scheme name consistency: track SIWES spelling variants used in this section
         # Task 9: Exclude references section from scheme-name consistency check
         if key != "references":
@@ -878,7 +872,7 @@ def critic_review_report(report) -> dict:
             for b in eval_result.get("blockers", [])
         ),
         "passed_third_person": not any(b["code"] == "chapter_two_first_person" for b in eval_result.get("blockers", [])),
-        "passed_skills": not any(b["code"] == "insufficient_skill_domains" for b in eval_result.get("blockers", [])),
+        "passed_skills": not any(w["code"] == "sample_text" and w["section_key"] == "ch3_skills" for w in eval_result.get("warnings", [])),
         "ai_usage": {
             "prompt_tokens": estimated_prompt_tokens,
             "completion_tokens": estimated_completion_tokens,

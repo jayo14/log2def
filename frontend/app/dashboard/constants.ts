@@ -35,11 +35,11 @@ export const SEC = [
 ];
 
 export const RECOMMENDATION_SUGGESTIONS = [
-  'Provide interns with dedicated computing workstations and test environments',
-  'Organize structured onboarding sessions on production toolchains and git workflows',
-  'Increase practical hands-on project assignments aligned with university curriculum',
-  'Strengthen liaison visits between industrial supervisors and university SIWES coordinators',
-  'Grant interns expanded access to internal technical documentation and APIs',
+  'Give trainees the tools and workspace they need from the first week',
+  'Start the training with a short orientation on how the organisation works',
+  'Give trainees more practical work related to their course',
+  'Increase visits from university supervisors during the training',
+  'Explain safety rules and work procedures in writing',
 ];
 
 export const FLD: [string, string][] = [

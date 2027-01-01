@@ -95,7 +95,8 @@ export default function PrivacyPage() {
         <p>
           We keep your data until you delete it or ask us to. Deleting a report in the app also deletes its uploaded and
           exported files. Files from reports deleted before January 2027 may still be in storage. Email <Email /> to
-          have those, or your whole account, deleted. We may keep payment records where the law requires it.
+          have those, or your whole account, deleted. We keep payment records, including delivery details, after a
+          report or account is deleted, so we can handle refunds and keep accounts.
         </p>
       </section>
       <section>

@@ -6,7 +6,7 @@ from .enums import UserTier
 from .models import (
     StudentProfile, ReportProject, ReportTemplate, SourceDocument, 
     ExtractedPage, LogbookEntry, Report, ReportSection, 
-    DefenceQuestion, DefenceSession
+    DefenceQuestion, DefenceSession, PaymentOrder
 )
 
 
@@ -127,3 +127,20 @@ class ReportSectionAdmin(admin.ModelAdmin):
 class DefenceQuestionAdmin(admin.ModelAdmin):
     list_display = ('id', 'project', 'category', 'mastery_status', 'is_flagged_hard')
     list_filter = ('category', 'mastery_status', 'is_flagged_hard')
+
+
+@admin.register(PaymentOrder)
+class PaymentOrderAdmin(admin.ModelAdmin):
+    """Read-only: payment state is set by Squad, never by hand."""
+    list_display = ('order_reference', 'order_type', 'amount', 'status', 'fulfilment_status', 'user', 'project', 'paid_at')
+    list_filter = ('status', 'order_type', 'fulfilment_status')
+    search_fields = ('order_reference', 'transaction_reference', 'squad_transaction_reference', 'recipient_name')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
