@@ -1,7 +1,7 @@
 import Link from 'next/link';
-import { PAGES } from '@/lib/site';
+import { CONTACT_EMAIL, PAGES } from '@/lib/site';
 
-const LINKED = [PAGES.format, PAGES.fromLogbook, PAGES.about];
+const LINKED = [PAGES.format, PAGES.fromLogbook, PAGES.about, PAGES.privacy, PAGES.terms];
 
 export function FooterLinks() {
   return (
@@ -13,6 +13,7 @@ export function FooterLinks() {
             {page.name}
           </Link>
         ))}
+        <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>
         <Link href="/login">Sign in</Link>
       </span>
     </div>

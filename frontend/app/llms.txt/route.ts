@@ -1,5 +1,5 @@
 import { CHAPTERS, FAQS } from '@/components/landing/content';
-import { DIGITAL_PRICE_NGN, PAGES, SITE_SUMMARY, absoluteUrl } from '@/lib/site';
+import { CONTACT_EMAIL, DIGITAL_PRICE_NGN, PAGES, SITE_SUMMARY, absoluteUrl } from '@/lib/site';
 
 const BODY = `# Log2Def
 
@@ -29,6 +29,10 @@ ${CHAPTERS.map((c) => `- Chapter ${c.tab}: ${c.title} (${c.sections.join(', ')})
 ${Object.values(PAGES)
   .map((p) => `- [${p.name}](${absoluteUrl(p.path)}): ${p.answers}`)
   .join('\n')}
+
+## Contact
+
+${CONTACT_EMAIL}
 
 ## Common questions
 

@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { GuidePage } from '@/components/guide/GuidePage';
-import { PAGES, pageMetadata } from '@/lib/site';
+import { CONTACT_EMAIL, PAGES, pageMetadata } from '@/lib/site';
 
 export const metadata = pageMetadata(PAGES.about);
 
@@ -36,6 +36,12 @@ export default function AboutPage() {
           No. Log2Def is not run or endorsed by LASUSTECH, any other university, or the Industrial Training Fund. For
           what it costs and how it works, see <Link href="/#price">pricing</Link> and{' '}
           <Link href="/#questions">common questions</Link>.
+        </p>
+      </section>
+      <section>
+        <h2>How do you contact Log2Def?</h2>
+        <p>
+          Email <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> about your account, a payment, or your data.
         </p>
       </section>
     </GuidePage>

@@ -36,7 +36,7 @@ const nextConfig: NextConfig = {
     // skipTrailingSlashRedirect is on for the Django API, so pages need their own rule.
     return [
       {
-        source: '/:page(about|login|register|siwes-report-format|siwes-report-from-logbook)/',
+        source: '/:page(about|login|privacy|register|terms|siwes-report-format|siwes-report-from-logbook)/',
         destination: '/:page',
         permanent: true,
       },

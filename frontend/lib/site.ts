@@ -3,9 +3,11 @@ import type { Metadata } from 'next';
 /**
  * The one public address search engines should index. Every canonical, sitemap
  * entry and structured data id is built from it, so change it only here.
- * The app also answers on log2def.codegallantx.tech.
+ * The app also answers on log2def.vercel.app.
  */
-export const SITE_URL = 'https://log2def.vercel.app';
+export const SITE_URL = 'https://log2def.codegallantx.tech';
+
+export const CONTACT_EMAIL = 'contact@codegallantx.tech';
 
 export const SITE_SUMMARY =
   'Log2Def turns a SIWES logbook into an editable four-chapter technical report. Students photograph or upload their logbook, correct any words it could not read, answer a few questions about the company, and download the report in Word and PDF.';
@@ -66,6 +68,26 @@ export const PAGES = {
     published: '2027-01-01',
     modified: '2027-01-01',
   },
+  privacy: {
+    path: '/privacy',
+    name: 'Privacy policy',
+    title: 'Privacy Policy: How Your Logbook Is Used | Log2Def',
+    description:
+      'What Log2Def collects from your SIWES logbook and account, which services process it, how long it is kept, and how to have it deleted.',
+    answers: 'What data Log2Def collects, who processes it, and how to have it deleted.',
+    published: '2027-01-01',
+    modified: '2027-01-01',
+  },
+  terms: {
+    path: '/terms',
+    name: 'Terms of use',
+    title: 'Terms of Use: Accounts, Payment and Reports | Log2Def',
+    description:
+      'The rules for using Log2Def: your account, your responsibility for the report you submit, what you pay for, and how to get help with a payment.',
+    answers: 'The rules for using Log2Def, including payment and responsibility for the submitted report.',
+    published: '2027-01-01',
+    modified: '2027-01-01',
+  },
 } satisfies Record<string, PublicPage>;
 
 export const absoluteUrl = (path: string) => (path === '/' ? `${SITE_URL}/` : `${SITE_URL}${path}`);
@@ -102,6 +124,7 @@ export const SITE_GRAPH = [
     name: 'Log2Def',
     url: absoluteUrl('/'),
     logo: { '@type': 'ImageObject', url: `${SITE_URL}/icons/icon-512.png`, width: 512, height: 512 },
+    contactPoint: { '@type': 'ContactPoint', contactType: 'customer support', email: CONTACT_EMAIL },
   },
   {
     '@type': 'WebSite',
