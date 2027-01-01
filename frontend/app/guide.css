@@ -45,6 +45,8 @@
 }
 
 .gd-body section > p + p,
+.gd-body section > ul + p,
+.gd-body section > div + p,
 .gd-body section > p + ul,
 .gd-body section > p + ol,
 .gd-body section > p + div {
