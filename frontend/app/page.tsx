@@ -10,9 +10,45 @@ import { CHAPTERS, FAQS } from '@/components/landing/content';
 import studentPhoto from '@/public/landing/student-library.jpg';
 import technicianPhoto from '@/public/landing/network-technician.jpg';
 import writingPhoto from '@/public/landing/writing-logbook.jpg';
+import { FooterLinks } from '@/components/site/FooterLinks';
+import { JsonLd } from '@/components/site/JsonLd';
+import { SiteNav } from '@/components/site/SiteNav';
 import { display } from '@/lib/brand-font';
+import { DIGITAL_PRICE_NGN, PAGES, SITE_URL, absoluteUrl, pageGraph, pageMetadata } from '@/lib/site';
 import './brand.css';
 import './landing.css';
+
+export const metadata = pageMetadata(PAGES.home);
+
+// Everything below also appears in the visible page.
+const APP_SCHEMA = {
+  '@type': 'SoftwareApplication',
+  '@id': `${SITE_URL}/#app`,
+  name: 'Log2Def',
+  url: absoluteUrl('/'),
+  description: PAGES.home.description,
+  applicationCategory: 'EducationalApplication',
+  operatingSystem: 'Web browser',
+  publisher: { '@id': `${SITE_URL}/#organization` },
+  offers: {
+    '@type': 'Offer',
+    name: 'Digital report',
+    price: DIGITAL_PRICE_NGN,
+    priceCurrency: 'NGN',
+    url: `${SITE_URL}/#price`,
+  },
+};
+
+const FAQ_SCHEMA = {
+  '@type': 'FAQPage',
+  '@id': `${SITE_URL}/#faq`,
+  isPartOf: { '@id': `${SITE_URL}/#webpage` },
+  mainEntity: FAQS.map(({ q, a }) => ({
+    '@type': 'Question',
+    name: q,
+    acceptedAnswer: { '@type': 'Answer', text: a },
+  })),
+};
 
 const WORRY =
   'You did months of real work. Now it lives in rushed handwriting, and the report is still a blank page.'.split(' ');
@@ -20,32 +56,16 @@ const WORRY =
 export default function LandingPage() {
   return (
     <div className={`lp ${display.variable}`}>
+      <JsonLd graph={[...pageGraph(PAGES.home), APP_SCHEMA, FAQ_SCHEMA]} />
       <AuthRedirect />
 
-      <nav className="lp-nav" aria-label="Main">
-        <Link href="/" className="lp-logo">
-          <Image src="/icons/icon-72.png" alt="" width={32} height={32} />
-          Log2Def
-        </Link>
-        <div className="lp-links">
-          <a href="#how">How it works</a>
-          <a href="#report">The report</a>
-          <a href="#price">Price</a>
-          <a href="#questions">Questions</a>
-        </div>
-        <Link href="/login" className="lp-signin">
-          Sign in
-        </Link>
-        <Link href="/register" className="lp-btn">
-          Get started
-        </Link>
-      </nav>
+      <SiteNav />
 
       <header className="lp-hero">
         <div className="lp-wrap lp-intro">
           <h1>
             From <em>logbook</em> <br />
-            to finished report.
+            to SIWES report.
           </h1>
           <div>
             <p className="lp-lede">
@@ -95,6 +115,11 @@ export default function LandingPage() {
 
       <section className="lp-wrap lp-section" id="how">
         <h2>Four steps, mostly checking.</h2>
+        <p className="lp-lede">
+          Log2Def turns a SIWES logbook into a technical report by reading your pages, asking about anything missing,
+          and drafting each chapter from what you confirm. You check its reading before it writes, and you can edit
+          every section after.
+        </p>
         <HowItWorks />
       </section>
 
@@ -102,7 +127,9 @@ export default function LandingPage() {
         <h2>Every chapter, from your own work.</h2>
         <p className="lp-lede">
           A four-chapter SIWES report, with the title page, certification and table of contents in front. Need a
-          different layout? Change it in Word.
+          different layout? Change it in Word. See the full{' '}
+          <Link href={PAGES.format.path}>SIWES report format</Link>, or{' '}
+          <Link href={PAGES.fromLogbook.path}>how to write it from your logbook</Link>.
         </p>
         <div className="lp-report">
           <ChapterTabs />
@@ -122,6 +149,10 @@ export default function LandingPage() {
 
       <section className="lp-wrap lp-section" id="price">
         <h2>Read it first. Pay to download.</h2>
+        <p className="lp-lede">
+          Building and reading your report is free. Downloading it costs ₦2,000, which covers both the Word and PDF
+          files.
+        </p>
         <div className="lp-prices">
           <div className="lp-price lp-dark">
             <h3>Digital report</h3>
@@ -152,7 +183,9 @@ export default function LandingPage() {
         <div>
           {FAQS.map(({ q, a }, i) => (
             <details key={q} name="faq" open={i === 0}>
-              <summary>{q}</summary>
+              <summary>
+                <h3>{q}</h3>
+              </summary>
               <p>{a}</p>
             </details>
           ))}
@@ -177,14 +210,7 @@ export default function LandingPage() {
             />
           </div>
         </div>
-        <div className="lp-foot">
-          <span>Independent app, not an official university or ITF portal.</span>
-          <span>
-            <a href="#how">How it works</a>
-            <a href="#price">Price</a>
-            <Link href="/login">Sign in</Link>
-          </span>
-        </div>
+        <FooterLinks />
         <div className="lp-wordmark" aria-hidden="true">
           Log2Def
         </div>
