@@ -1,7 +1,6 @@
 import type { CSSProperties } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { Familjen_Grotesk } from 'next/font/google';
 import { AuthRedirect } from '@/components/landing/AuthRedirect';
 import { ChapterTabs } from '@/components/landing/ChapterTabs';
 import { DefenceSection } from '@/components/landing/DefenceSection';
@@ -11,13 +10,9 @@ import { CHAPTERS, FAQS } from '@/components/landing/content';
 import studentPhoto from '@/public/landing/student-library.jpg';
 import technicianPhoto from '@/public/landing/network-technician.jpg';
 import writingPhoto from '@/public/landing/writing-logbook.jpg';
+import { display } from '@/lib/brand-font';
+import './brand.css';
 import './landing.css';
-
-const display = Familjen_Grotesk({
-  variable: '--font-display',
-  subsets: ['latin'],
-  display: 'swap',
-});
 
 const WORRY =
   'You did months of real work. Now it lives in rushed handwriting, and the report is still a blank page.'.split(' ');
@@ -54,7 +49,7 @@ export default function LandingPage() {
           </h1>
           <div>
             <p className="lp-lede">
-              Photograph your SIWES logbook, check what was read, and get a four-chapter technical report.
+              Photograph your SIWES logbook, check what was read, and get a four-chapter technical report, whatever your university.
             </p>
             <Link href="/register" className="lp-btn lp-big">
               Start your report
@@ -104,10 +99,10 @@ export default function LandingPage() {
       </section>
 
       <section className="lp-wrap lp-section" id="report">
-        <h2>The chapters your coordinator expects.</h2>
+        <h2>Every chapter, from your own work.</h2>
         <p className="lp-lede">
-          Built on the four-chapter LASUSTECH guideline, with the title page, certification and table of contents in
-          front.
+          A four-chapter SIWES report, with the title page, certification and table of contents in front. Need a
+          different layout? Change it in Word.
         </p>
         <div className="lp-report">
           <ChapterTabs />
@@ -183,7 +178,7 @@ export default function LandingPage() {
           </div>
         </div>
         <div className="lp-foot">
-          <span>Independent app, not an official LASUSTECH portal.</span>
+          <span>Independent app, not an official university or ITF portal.</span>
           <span>
             <a href="#how">How it works</a>
             <a href="#price">Price</a>
