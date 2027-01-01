@@ -11,7 +11,6 @@ from api.document_exporter import generate_docx_report, remove_institution_logo
 from api.document_model import model_from_sections
 from api.institutions import is_lasustech, stated_name
 from api.models import Report, ReportProject, ReportSection
-from api.report_clustering import synthesize_recommendations_section
 from api.report_generator import generate_full_report, render_title_page_html, render_title_page_text
 from api.templates import LASUSTECH_CS_V2
 
@@ -70,12 +69,6 @@ def test_lasustech_title_page_is_unchanged():
     assert html.count("<img") == 1
     assert LASUSTECH.upper() in html
     assert "COLLEGE: COLLEGE OF BASIC SCIENCE" in html
-
-
-def test_recommendations_address_the_right_university():
-    assert "To University of Lagos:" in synthesize_recommendations_section("Acme", university_name="University of Lagos")
-    assert "To the University:" in synthesize_recommendations_section("Acme", university_name="Other")
-    assert "LASUSTECH" in synthesize_recommendations_section("Acme")
 
 
 def test_remove_institution_logo_keeps_other_images():

@@ -1675,7 +1675,10 @@ class SectionRegenerateView(views.APIView):
     def post(self, request, project_id, section_id):
         project = get_user_project(request.user, project_id)
         section = get_object_or_404(ReportSection, id=section_id, report__project=project)
-        updated_section = regenerate_single_section(section)
+        try:
+            updated_section = regenerate_single_section(section)
+        except ValidationError as exc:
+            return Response({"error": exc.messages[0]}, status=status.HTTP_400_BAD_REQUEST)
         return Response(ReportSectionSerializer(updated_section).data)
 
 

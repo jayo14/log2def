@@ -8,6 +8,7 @@ from typing import Dict, Any, List, Tuple
 from django.conf import settings
 from django.utils import timezone
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from .models import ReportProject, Report, ReportSection, LogbookEntry, ReportVersion, ReportTemplate, Fact, ReportParagraph
 from .ai_provider import is_ai_available, generate_completion, AIProviderUnavailableError
 from .privacy_guard import sanitize_privacy_identifiers
@@ -31,6 +32,7 @@ from .report_clustering import (
     synthesize_summary_section,
     synthesize_conclusion_section,
     synthesize_recommendations_section,
+    has_canned_text,
     to_title_case_name,
 )
 
@@ -1034,6 +1036,40 @@ def generate_creative_dedication_or_ack(project: ReportProject, section_key: str
     return base_content
 
 
+def render_organogram_html(project, intake: dict, clean_org_name: str) -> str:
+    """The organogram figure, drawn only from roles and units the student gave."""
+    from .organogram_builder import render_organogram_chart_png
+
+    head_title = str(intake.get("head_title") or "").strip()
+    units = intake.get("organisation_units") or []
+    placement_unit = intake.get("student_unit") or project.placement_department or ""
+    supervisor_title = intake.get("supervisor_title") or ""
+    if not units and placement_unit:
+        units = [placement_unit]
+    if not head_title or not units:
+        tree = [line for line in str(intake.get("organogram_tree") or "").splitlines() if line.strip()]
+        lines = ["\u2003" * ((len(line) - len(line.lstrip(" "))) // 2) + line.strip() for line in tree]
+        return "".join(f"<p>{escape(line)}</p>" for line in lines) or "<p>An organogram was not available.</p>"
+
+    img_url = render_organogram_chart_png(project.id, head_title, units, placement_unit, supervisor_title, "SIWES Intern")
+    caption = escape(f"Figure 2.1: Organisational Structure of {clean_org_name}")
+    described = f"Organisational chart for {clean_org_name}. Head: {head_title}. Units: {', '.join(units)}."
+    if placement_unit:
+        described += f" The student worked in the {placement_unit}."
+    if supervisor_title:
+        described += f" Supervisor: {supervisor_title}."
+    return (
+        f'<figure data-organogram="true" style="text-align: center; margin: 15px 0;">'
+        f'<img data-report-image="true" src="{img_url}" alt="{caption}" style="max-width: 100%; height: auto; border: 1px solid #e2e8f0; border-radius: 4px;"/>'
+        f'<figcaption style="font-size: 11pt; font-style: italic; margin-top: 6px; text-align: center;">{caption}</figcaption>'
+        f'<details style="margin-top: 10px; font-size: 10pt; color: #475569; text-align: left;">'
+        f'<summary style="cursor: pointer;">Accessible Text Alternative</summary>'
+        f'<p style="margin-top: 4px;">{escape(described)}</p>'
+        f'</details>'
+        f'</figure>'
+    )
+
+
 def _generate_v2_report(project: ReportProject, report: Report | None, force_all: bool) -> Report:
     """Build v2 exclusively from fixed text, confirmed profile fields and logbook rows."""
     template = ensure_v2_template_in_db()
@@ -1295,7 +1331,7 @@ def _generate_v2_report(project: ReportProject, report: Report | None, force_all
         return matches
 
     clean_org_name = to_title_case_name(project.organization_name)
-    dept_name = project.placement_department or (intake.get("student_unit") or "Technical Department")
+    dept_name = project.placement_department or intake.get("student_unit") or ""
 
     # Only valid within-period, non-absence reportable entries feed prose
     valid_reportable_entries, _, _ = filter_reportable_entries(valid_entries)
@@ -1305,7 +1341,7 @@ def _generate_v2_report(project: ReportProject, report: Report | None, force_all
     activities_paragraphs = []
     for c in clusters:
         activities_paragraphs.append(f"{c['heading']}\n\n{c['prose']}")
-    activities_text = "\n\n".join(activities_paragraphs) if activities_paragraphs else "Participated in scheduled technical activities and assignments."
+    activities_text = "\n\n".join(activities_paragraphs) if activities_paragraphs else "No logbook activities were available for the training period."
 
     # Section 3.5 & 3.6: Challenges and Solutions
     ch_text, sol_text = synthesize_challenges_and_solutions(intake)
@@ -1317,7 +1353,7 @@ def _generate_v2_report(project: ReportProject, report: Report | None, force_all
     tools_text = categorise_tools(tools_list, valid_reportable_entries)
 
     # Section 3.3: Categorised Skills
-    skills_text = derive_categorised_skills(clusters, project.tools_used)
+    skills_text = derive_categorised_skills(clusters, project.skills_acquired)
 
     # Section 1.4: Scope
     scope_text = synthesize_scope_section(clean_org_name, project.organization_address, dept_name, clusters)
@@ -1343,15 +1379,13 @@ def _generate_v2_report(project: ReportProject, report: Report | None, force_all
     duties_text = synthesize_duties_section(placement_dept=dept_name, clusters=clusters, intake=intake)
 
     # Section 4.1: Summary
-    summary_text = synthesize_summary_section(clean_org_name, dept_name, clusters)
+    summary_text = synthesize_summary_section(clean_org_name, dept_name, clusters, duration=duration)
 
     # Section 4.2: Conclusion
     conclusion_text = synthesize_conclusion_section(clean_org_name, clusters)
 
     # Section 4.3: Recommendations
-    recs_text = synthesize_recommendations_section(
-        clean_org_name, challenges=ch_text, intake=intake, university_name=getattr(project, "university_name", "")
-    )
+    recs_text = synthesize_recommendations_section(intake)
 
     toc_lines = [
         "Title Page ........................................................................ i",
@@ -1506,8 +1540,9 @@ def _generate_v2_report(project: ReportProject, report: Report | None, force_all
                     existing_sec.source_links = [fid for fid in existing_sec.source_links if fid in valid_ids]
                     existing_sec.save(update_fields=["source_links", "updated_at"])
                 continue
-            stale_title = key == "title_page" and has_wrong_school(project, existing_sec.content or "")
-            if not stale_title and existing_sec.content and len(existing_sec.content.strip()) > 30:
+            outdated = has_canned_text(existing_sec.content) or (
+                key == "title_page" and has_wrong_school(project, existing_sec.content or ""))
+            if not outdated and existing_sec.content and len(existing_sec.content.strip()) > 30:
                 linked_facts = confirmed_section_facts(key)
                 valid_ids = set(Fact.objects.filter(project=project, id__in=existing_sec.source_links).values_list("id", flat=True))
                 if set(existing_sec.source_links) != valid_ids or not existing_sec.source_links:
@@ -1578,36 +1613,13 @@ def _generate_v2_report(project: ReportProject, report: Report | None, force_all
                     if p.strip():
                         cluster_html_parts.append(f"<p>{escape(p.strip())}</p>")
             section.content = "".join(cluster_html_parts)
-        elif key in {"ch3_skills", "ch3_tools"} and "<strong>" in content_text:
+        elif key in {"ch3_skills", "ch3_tools"} and "<strong>" in content_text and "<p>" not in content_text:
             section.content = "".join(
                 f"<p>{p.strip().replace(chr(10), '<br/>')}</p>"
                 for p in content_text.split("\n\n") if p.strip()
             )
         elif key == "ch2_organogram":
-            from .organogram_builder import render_organogram_chart_png
-            head_title = intake.get("head_title") or "Managing Director"
-            units = intake.get("organisation_units") or ["Technical Department", "Operations", "Administration"]
-            placement_unit = intake.get("student_unit") or project.placement_department or "Technical Department"
-            supervisor_title = intake.get("supervisor_title") or "Technical Lead"
-            student_role = "SIWES Intern"
-            img_url = render_organogram_chart_png(project.id, head_title, units, placement_unit, supervisor_title, student_role)
-            caption_text = f"Figure 2.1: Organisational Structure of {clean_org_name}"
-            units_text = ", ".join(units) if isinstance(units, list) else str(units)
-            text_alt = (
-                f"Organisational chart for {clean_org_name}. Executive head: {head_title}. "
-                f"Operating divisions: {units_text}. The student ({student_role}) is positioned under the {placement_unit}, "
-                f"reporting to the Supervisor: {supervisor_title}."
-            )
-            section.content = (
-                f'<figure data-organogram="true" style="text-align: center; margin: 15px 0;">'
-                f'<img data-report-image="true" src="{img_url}" alt="{caption_text}" style="max-width: 100%; height: auto; border: 1px solid #e2e8f0; border-radius: 4px;"/>'
-                f'<figcaption style="font-size: 11pt; font-style: italic; margin-top: 6px; text-align: center;">{caption_text}</figcaption>'
-                f'<details style="margin-top: 10px; font-size: 10pt; color: #475569; text-align: left;">'
-                f'<summary style="cursor: pointer;">Accessible Text Alternative</summary>'
-                f'<p style="margin-top: 4px;">{text_alt}</p>'
-                f'</details>'
-                f'</figure>'
-            )
+            section.content = render_organogram_html(project, intake, clean_org_name)
         elif key == "references":
             section.content = (
                 '<p>Industrial Training Fund (ITF). (1973). '
@@ -1975,6 +1987,29 @@ def generate_full_report(project: ReportProject, force_all: bool = False) -> Rep
     return report
 
 
+# Sections a fact-checked AI draft may replace. The rest are fixed text or laid out by the generator.
+AI_SECTION_KEYS = {
+    "ch2_history", "ch2_objectives", "ch2_structure", "ch3_duties", "ch3_challenges", "ch3_solutions",
+    "ch4_summary", "ch4_conclusion", "ch4_recommendations",
+}
+
+
+@transaction.atomic
+def _rebuild_v2_section(section: ReportSection) -> ReportSection:
+    """Clear one section and let the full generator fill it, so both paths give the same text."""
+    report = section.report
+    report.provenance_paragraphs.filter(section_key=section.section_key).delete()
+    section.content = ""
+    section.last_edited_by_student = False
+    section.save(update_fields=["content", "last_edited_by_student", "updated_at"])
+    report = _generate_v2_report(report.project, report, force_all=False)
+    rebuilt = report.sections.filter(section_key=section.section_key).first()
+    if rebuilt is None:
+        # The generator drops optional sections that have no answer. Undo, and say why.
+        raise ValidationError("There is no answer for this section yet. Add it in your details, then try again.")
+    return rebuilt
+
+
 def regenerate_single_section(section: ReportSection) -> ReportSection:
     """
     Regenerates a single section. Overwrites section content and clears student lock.
@@ -2013,129 +2048,25 @@ def regenerate_single_section(section: ReportSection) -> ReportSection:
             report.save(update_fields=["document_model", "version", "updated_at"])
             return section
 
-        if key == "certification":
-            student_name = (getattr(project, "full_name", "") or "").upper()
-            matric = getattr(project, "matric_number", "") or ""
-            dept = (getattr(project, "department", "") or "COMPUTER SCIENCE").upper()
-            org_name = (getattr(project, "organization_name", "") or getattr(project, "company_name", "") or "").upper()
-            dur_summary = duration or "12 weeks"
-            cert_text = LASUSTECH_CS_V2["fixed_text"]["certification"].format(
-                student_name=student_name, matric_number=matric,
-                department=dept, organization_name=org_name,
-                duration=dur_summary,
-            )
-            section.content = f"""<div style="font-family: 'Times New Roman', serif;">
-<h2 style="text-align: center; margin-bottom: 20px;">CERTIFICATION</h2>
-<p style="text-align: justify; line-height: 1.5;">{escape(cert_text)}</p>
-<br/><br/>
-<table style="width: 100%; border: none; margin-top: 30px;">
-<tr>
-<td style="border: none; width: 50%; padding-bottom: 40px;">
-<p style="margin: 0;">____________________________.</p>
-<p style="margin: 2px 0 0 0; font-weight: bold;">Industrial-Based Supervisor.</p>
-<p style="margin: 2px 0 0 0;">DATE: ____________________.</p>
-</td>
-<td style="border: none; width: 50%; padding-bottom: 40px;">
-<p style="margin: 0;">____________________________.</p>
-<p style="margin: 2px 0 0 0; font-weight: bold;">SIWES Coordinator - {escape(dept)}.</p>
-<p style="margin: 2px 0 0 0;">DATE: ____________________.</p>
-</td>
-</tr>
-<tr>
-<td colspan="2" style="border: none; padding-top: 20px;">
-<p style="margin: 0;">____________________________.</p>
-<p style="margin: 2px 0 0 0; font-weight: bold;">HOD, {escape(dept)}.</p>
-<p style="margin: 2px 0 0 0;">DATE: ____________________.</p>
-</td>
-</tr>
-</table>
-</div>"""
-            section.warnings = []
-            section.last_edited_by_student = False
-            section.save(update_fields=["content", "warnings", "last_edited_by_student", "updated_at"])
-            report = section.report
-            from .document_model import model_from_sections
-            report.document_model = model_from_sections(report, report.template_snapshot or LASUSTECH_CS_V2).to_dict()
-            from .document_quality import autofix_document_model
-            autofix_document_model(report.document_model)
-            report.version += 1
-            report.save(update_fields=["document_model", "version", "updated_at"])
-            return section
+        facts = Fact.objects.filter(project=project, status="confirmed", id__in=section.source_links)
+        sentences = None
+        if key in AI_SECTION_KEYS and facts.exists() and is_ai_available():
+            from .grounded_writer import build_section_brief, write_section
+            try:
+                sentences = write_section(build_section_brief(key, section.title, facts))
+            except Exception as exc:
+                logger.warning(f"Fact grounded writer error for {key}: {exc}")
+        if not sentences:
+            return _rebuild_v2_section(section)
 
-        if key == "ch1_background":
-            section.content = LASUSTECH_CS_V2["fixed_text"]["siwes_background"]
-        elif key == "ch1_objectives":
-            section.content = "".join(f"<p>{escape(obj)}</p>" for obj in LASUSTECH_CS_V2["fixed_text"]["siwes_objectives"])
-        elif key == "ch1_importance":
-            section.content = f"<p>{escape(LASUSTECH_CS_V2['fixed_text']['siwes_importance'])}</p>"
-        elif key == "references":
-            section.content = (
-                '<p>Industrial Training Fund (ITF). (1973). '
-                '<em>Information and Guidelines for Students Industrial Work Experience Scheme (SIWES)</em>. '
-                'Jos, Nigeria: Industrial Training Fund.</p>'
+        section.content = "".join(f"<p>{escape(item['text'])}</p>" for item in sentences)
+        section.report.provenance_paragraphs.filter(section_key=key).delete()
+        for order, sentence in enumerate(sentences):
+            paragraph = section.report.provenance_paragraphs.create(
+                section_key=key, order=order, text=sentence["text"],
+                student_confirmed=True, origin="AI_GENERATED",
             )
-        elif key == "ch2_organogram":
-            from .organogram_builder import render_organogram_chart_png
-            intake = project.intake_answers or {}
-            clean_org_name = (getattr(project, "organization_name", "") or getattr(project, "company_name", "") or "Organisation").upper()
-            head_title = intake.get("head_title") or "Managing Director"
-            units = intake.get("organisation_units") or ["Technical Department", "Operations", "Administration"]
-            placement_unit = intake.get("student_unit") or project.placement_department or "Technical Department"
-            supervisor_title = intake.get("supervisor_title") or "Technical Lead"
-            student_role = "SIWES Intern"
-            img_url = render_organogram_chart_png(project.id, head_title, units, placement_unit, supervisor_title, student_role)
-            caption_text = f"Figure 2.1: Organisational Structure of {clean_org_name}"
-            units_text = ", ".join(units) if isinstance(units, list) else str(units)
-            text_alt = (
-                f"Organisational chart for {clean_org_name}. Executive head: {head_title}. "
-                f"Operating divisions: {units_text}. The student ({student_role}) is positioned under the {placement_unit}, "
-                f"reporting to the Supervisor: {supervisor_title}."
-            )
-            section.content = (
-                f'<figure data-organogram="true" style="text-align: center; margin: 15px 0;">'
-                f'<img data-report-image="true" src="{img_url}" alt="{caption_text}" style="max-width: 100%; height: auto; border: 1px solid #e2e8f0; border-radius: 4px;"/>'
-                f'<figcaption style="font-size: 11pt; font-style: italic; margin-top: 6px; text-align: center;">{caption_text}</figcaption>'
-                f'<details style="margin-top: 10px; font-size: 10pt; color: #475569; text-align: left;">'
-                f'<summary style="cursor: pointer;">Accessible Text Alternative</summary>'
-                f'<p style="margin-top: 4px;">{text_alt}</p>'
-                f'</details>'
-                f'</figure>'
-            )
-        elif key in {"dedication", "acknowledgements", "acknowledgement"}:
-            intake = project.intake_answers or {}
-            base_content = intake.get(key) or ""
-            section.content = generate_creative_dedication_or_ack(project, key, base_content)
-        else:
-            from .grounded_writer import GroundedWriterError, build_section_brief, write_section
-            facts = Fact.objects.filter(
-                project=project, status="confirmed",
-                id__in=section.source_links,
-            )
-            sentences = None
-            if facts.exists() and is_ai_available():
-                try:
-                    brief = build_section_brief(section.section_key, section.title, facts)
-                    sentences = write_section(brief)
-                except Exception as exc:
-                    logger.warning(f"Fact grounded writer error for {key}: {exc}")
-            if sentences:
-                section.content = "".join(f"<p>{escape(item['text'])}</p>" for item in sentences)
-                section.report.provenance_paragraphs.filter(
-                    section_key=section.section_key, origin="AI_GENERATED"
-                ).delete()
-                for order, sentence in enumerate(sentences):
-                    paragraph = section.report.provenance_paragraphs.create(
-                        section_key=section.section_key, order=order, text=sentence["text"],
-                        student_confirmed=True, origin="AI_GENERATED",
-                    )
-                    paragraph.facts.set(facts.filter(id__in=sentence["fact_ids"]))
-            else:
-                verified_entries = list(project.logbook_entries.filter(is_verified=True).order_by('week_number', 'order', 'id'))
-                if not verified_entries:
-                    verified_entries = list(project.logbook_entries.all().order_by('week_number', 'order', 'id'))
-                base_content, warnings, _ = build_rule_based_section_content(project, key, verified_entries)
-                section.content = base_content
-
+            paragraph.facts.set(facts.filter(id__in=sentence["fact_ids"]))
         section.warnings = []
         section.last_edited_by_student = False
         section.save(update_fields=["content", "warnings", "last_edited_by_student", "updated_at"])
