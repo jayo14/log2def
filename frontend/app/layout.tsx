@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import type { Metadata, Viewport } from "next";
 import { Fraunces, Manrope, Caveat } from "next/font/google";
 import "./globals.css";
+import { FAQS } from "@/components/landing/content";
 import { AuthProvider } from "@/lib/auth-context";
 import { Navbar } from "@/components/Navbar";
 import { GlobalToast } from "@/components/ui/toast";
@@ -48,7 +49,7 @@ export const metadata: Metadata = {
     template: "%s | Log2Def",
   },
   description:
-    "Transform daily SIWES logbook photos into academic technical reports matching institutional guidelines. Rehearse oral defence with mock quizzes, presentation slides, and speech scripts.",
+    "Photograph your SIWES logbook, check what was read, and get an editable four-chapter technical report in Word and PDF.",
   keywords: [
     "SIWES report",
     "SIWES logbook to report",
@@ -75,7 +76,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: "Log2Def — SIWES Logbook to Defence Technical Report Generator",
     description:
-      "Transform daily SIWES logbook photos into academic technical reports matching institutional guidelines. Rehearse defence with mock questions, slides, and scripts.",
+      "Photograph your SIWES logbook, check what was read, and get an editable four-chapter technical report in Word and PDF.",
     url: appUrl,
     siteName: "Log2Def",
     locale: "en_NG",
@@ -93,7 +94,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "Log2Def — SIWES Logbook to Defence Technical Report Generator",
     description:
-      "Transform handwritten SIWES logbooks into academic reports and practice your oral defence.",
+      "Photograph your SIWES logbook and get an editable four-chapter technical report.",
     images: ["/og-image.png"],
     creator: "@log2def",
   },
@@ -119,16 +120,13 @@ const jsonLdData = {
       applicationCategory: "EducationalApplication",
       operatingSystem: "Web, Android, iOS, Windows, macOS, Linux",
       description:
-        "AI-powered academic platform converting SIWES industrial training logbook photos into formatted technical reports conforming to institutional guidelines and preparing students for oral defense.",
+        "Turns SIWES logbook photos into an editable four-chapter technical report, available in Word and PDF.",
       featureList: [
-        "Multi-photo logbook OCR extraction",
-        "Automated institutional SIWES 5-chapter generation",
-        "A4 1.5-inch binding margin layout with Roman/Arabic numbering",
-        "In-editor chapter version history and instant reversion",
-        "Direct academic browser printing and Word/PDF export",
-        "Defence rehearsal mock quizzes with answer guidance",
-        "Presentation slides generation with fullscreen projection",
-        "Timed oral rehearsal stopwatch and presentation scripts",
+        "Logbook capture by camera, scan, PDF or Word upload",
+        "Handwriting extraction with unclear words highlighted for review",
+        "Four-chapter report following the LASUSTECH guideline",
+        "Section editor with autosave and version history",
+        "Word and PDF export",
       ],
     },
     {
@@ -146,40 +144,11 @@ const jsonLdData = {
     {
       "@type": "FAQPage",
       "@id": `${appUrl}/#faq`,
-      mainEntity: [
-        {
-          "@type": "Question",
-          name: "Does Log2Def fabricate work I didn't perform?",
-          acceptedAnswer: {
-            "@type": "Answer",
-            text: "No. It needs your reviewed logbook entries and placement details as its factual base, and turns concise notes into clear technical prose without inventing companies, tools or project outcomes.",
-          },
-        },
-        {
-          "@type": "Question",
-          name: "Is Log2Def an official LASUSTECH portal?",
-          acceptedAnswer: {
-            "@type": "Answer",
-            text: "No. It is an independent productivity app built around LASUSTECH and Nigerian ITF guidelines. It does not replace your departmental submission process, so always review your report with your supervisor.",
-          },
-        },
-        {
-          "@type": "Question",
-          name: "Can I edit my chapters after they are generated?",
-          acceptedAnswer: {
-            "@type": "Answer",
-            text: "Yes. Every section has a rich-text editor with autosave. Once you edit a section it is locked, so regenerating other sections never overwrites it.",
-          },
-        },
-        {
-          "@type": "Question",
-          name: "Can Log2Def run without an AI API key?",
-          acceptedAnswer: {
-            "@type": "Answer",
-            text: "Yes. A rule-based mode structures your placement details, weekly tables and challenges into full chapters with no external API key.",
-          },
-        },
-      ],
+      mainEntity: FAQS.map(({ q, a }) => ({
+        "@type": "Question",
+        name: q,
+        acceptedAnswer: { "@type": "Answer", text: a },
+      })),
     },
   ],
 };
