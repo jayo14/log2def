@@ -11,15 +11,22 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / '.env')
 load_dotenv(BASE_DIR.parent / '.env')
 
-DEBUG = os.getenv('DJANGO_DEBUG', 'True').lower() in ('true', '1', 'yes')
+# Off unless asked for, and never on Render (which sets RENDER=true): debug error
+# pages show code and settings to anyone who visits.
+DEBUG = (
+    os.getenv('DJANGO_DEBUG', 'False').strip().lower() in ('true', '1', 'yes')
+    and os.getenv('RENDER', '').strip().lower() != 'true'
+)
 
 SECRET_KEY = os.getenv('DJANGO_SECRET_KEY', '').strip()
 if not SECRET_KEY:
     if DEBUG:
         SECRET_KEY = 'django-insecure-dev-only-local-secret-key-replace-in-env'
     else:
-        raise ImproperlyConfigured('DJANGO_SECRET_KEY must be set when DJANGO_DEBUG is false.')
-elif not DEBUG and 'insecure' in SECRET_KEY:
+        raise ImproperlyConfigured(
+            'DJANGO_SECRET_KEY must be set. For local development, set DJANGO_DEBUG=True instead.'
+        )
+elif not DEBUG and any(word in SECRET_KEY.lower() for word in ('insecure', 'change-this')):
     raise ImproperlyConfigured('DJANGO_SECRET_KEY looks like a development placeholder; set a real secret.')
 
 raw_allowed_hosts = os.getenv(
