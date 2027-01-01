@@ -536,8 +536,9 @@ class PaymentOrder(models.Model):
         ('cancelled', 'Cancelled'),
     ]
 
-    project = models.ForeignKey(ReportProject, on_delete=models.CASCADE, related_name='payment_orders')
-    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='payment_orders')
+    # Kept when the report or account goes, for refunds and accounts.
+    project = models.ForeignKey(ReportProject, on_delete=models.SET_NULL, null=True, related_name='payment_orders')
+    user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='payment_orders')
     order_type = models.CharField(max_length=20, choices=ORDER_TYPES)
     amount = models.DecimalField(max_digits=10, decimal_places=2, default=2000.00)
     amount_kobo = models.PositiveIntegerField(default=0)
