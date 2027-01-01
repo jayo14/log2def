@@ -1,8 +1,9 @@
 import type { Metadata } from 'next';
+import { ICON_FONT_URL } from '@/lib/icon-font';
 
 export const metadata: Metadata = {
   title: 'Dashboard',
-  description: 'Manage your SIWES logbook entries, generate technical report chapters, and rehearse your oral defense.',
+  description: 'Your SIWES logbooks and technical reports.',
   robots: {
     index: false,
     follow: false,
@@ -15,5 +16,10 @@ export default function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  return <>{children}</>;
+  return (
+    <>
+      <link rel="stylesheet" href={ICON_FONT_URL} precedence="default" />
+      {children}
+    </>
+  );
 }

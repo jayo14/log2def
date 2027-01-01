@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { ICON_FONT_URL } from '@/lib/icon-font';
 
 export const metadata: Metadata = {
   title: 'Report Projects',
@@ -15,5 +16,10 @@ export default function ProjectsLayout({
 }: {
   children: React.ReactNode;
 }) {
-  return <>{children}</>;
+  return (
+    <>
+      <link rel="stylesheet" href={ICON_FONT_URL} precedence="default" />
+      {children}
+    </>
+  );
 }
