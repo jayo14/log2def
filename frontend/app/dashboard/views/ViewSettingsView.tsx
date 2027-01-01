@@ -119,7 +119,7 @@ export default function ViewSettingsView({ ctx }: { ctx: DashboardCtx }) {
               </div>
               <div>
                 <div className="s-label">Official SIWES Template</div>
-                <div className="s-val">LASUSTECH Technical Report (Version 1.0)</div>
+                <div className="s-val">Four-chapter SIWES report</div>
               </div>
             </div>
           </div>
@@ -351,7 +351,7 @@ export default function ViewSettingsView({ ctx }: { ctx: DashboardCtx }) {
         </div>
 
         <p className="mut" style={{ textAlign: 'center', fontSize: '12px', marginTop: '20px', paddingBottom: '20px' }}>
-          Log2Def v1.2 · Built for LASUSTECH SIWES Students
+          Log2Def v1.2 · Built for SIWES students
         </p>
       </div>
     );

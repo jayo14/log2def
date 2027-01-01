@@ -12,6 +12,7 @@ import { detectDeviceOS, isStandaloneApp, DeviceOS } from '@/lib/device';
 import { validReportImageCaption } from '@/lib/report-images';
 import { SN, GS, SEC, RECOMMENDATION_SUGGESTIONS, FLD, COLLEGES, INSTITUTIONS, CAMPUS_LOCATIONS, LogPage, LogEntry, ReportImage, formatBytes } from '../constants';
 import type { DashboardCtx } from '../controller';
+import { CollegeField, InstitutionField } from './SchoolFields';
 
 
 // Extracted from the dashboard page. State and handlers arrive through `ctx`.
@@ -122,20 +123,24 @@ export default function ViewStep2({ ctx }: { ctx: DashboardCtx }) {
                   )}
                 </div>
                 {k === 'fac' ? (
-                  <select
+                  <CollegeField
                     id={`details-${k}`}
+                    institution={details.inst || ''}
                     value={details[k] || ''}
-                    onChange={(e) => {
-                      const v = e.target.value;
+                    onChange={(v) => {
                       setDetails((prev) => ({ ...prev, [k]: v }));
                       setFieldSources((prev) => ({ ...prev, [k]: 'you added' }));
                     }}
-                    style={{ width: '100%', padding: '8px 10px', fontSize: '14px', borderRadius: '8px' }}
-                  >
-                    {COLLEGES.map((c) => (
-                      <option key={c} value={c}>{c}</option>
-                    ))}
-                  </select>
+                  />
+                ) : k === 'inst' ? (
+                  <InstitutionField
+                    id={`details-${k}`}
+                    value={details[k] || ''}
+                    onChange={(v) => {
+                      setDetails((prev) => ({ ...prev, [k]: v }));
+                      setFieldSources((prev) => ({ ...prev, [k]: 'you added' }));
+                    }}
+                  />
                 ) : (
                   <input
                     id={`details-${k}`}

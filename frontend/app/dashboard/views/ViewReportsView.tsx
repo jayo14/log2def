@@ -256,7 +256,7 @@ export default function ViewReportsView({ ctx }: { ctx: DashboardCtx }) {
                       <p className="mut" style={{ margin: '3px 0 0', fontSize: '13px' }}>
                         {proj.organization_name ? `${proj.organization_name} · ` : ''}
                         {proj.department ? `${proj.department} · ` : ''}
-                        {proj.university_name || 'LASUSTECH'}
+                        {proj.university_name || 'School not set'}
                       </p>
                     </div>
 
