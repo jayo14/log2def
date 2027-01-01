@@ -1,0 +1,159 @@
+/* Guides and the about page. Tokens and shared pieces live in brand.css. */
+
+.gd-body {
+  width: min(46rem, 100% - 2.5rem);
+  margin-inline: auto;
+  padding: 8rem 0 clamp(5rem, 10vw, 8rem);
+}
+
+.gd-crumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+.gd-crumbs li + li::before {
+  content: '/';
+  margin-inline: 0.6rem;
+}
+
+.gd h1 {
+  margin: 1.5rem 0;
+  font-size: clamp(2.6rem, 6.4vw, 4.5rem);
+}
+
+.gd .lp-lede {
+  max-width: none;
+  color: var(--ink);
+}
+
+.lp .gd-date {
+  margin-top: 1rem;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+.gd h2 {
+  margin-bottom: 1rem;
+  font-size: clamp(1.8rem, 3.4vw, 2.5rem);
+  line-height: 1.05;
+}
+
+.gd-body section {
+  margin-top: 4rem;
+}
+
+.gd-body section > p + p,
+.gd-body section > p + ul,
+.gd-body section > p + ol,
+.gd-body section > p + div {
+  margin-top: 1.25rem;
+}
+
+.gd-body section a {
+  color: var(--green);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.gd-glance {
+  margin-top: 3rem;
+  padding: clamp(1.5rem, 4vw, 2.25rem);
+  border-radius: var(--r);
+  background: var(--green);
+  color: #fff;
+}
+
+.gd-glance h2 {
+  font-size: 1.6rem;
+}
+
+.gd-glance li + li,
+.gd-list li + li,
+.gd-related li + li {
+  margin-top: 0.6rem;
+}
+
+.lp .gd-list,
+.lp .gd-steps {
+  padding-left: 1.4rem;
+}
+
+.lp .gd-list {
+  list-style: disc;
+}
+
+.lp .gd-steps {
+  list-style: decimal;
+}
+
+.gd-steps li + li {
+  margin-top: 0.9rem;
+}
+
+.gd-table {
+  overflow-x: auto;
+  border-radius: 1.4rem;
+  background: var(--card);
+}
+
+.gd-table table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.gd-table th,
+.gd-table td {
+  padding: 0.95rem 1.25rem;
+  vertical-align: top;
+}
+
+.gd-table thead {
+  background: var(--soft);
+}
+
+.gd-table tbody tr + tr {
+  border-top: 1px solid var(--soft);
+}
+
+.gd-table td.lp-hand {
+  width: 42%;
+  font-size: 1.45rem;
+}
+
+.gd-close {
+  margin: 0 clamp(0.5rem, 1.2vw, 1rem) clamp(0.5rem, 1.2vw, 1rem);
+  padding: clamp(2rem, 5vw, 4rem);
+  border-radius: var(--r);
+  background: var(--ink);
+  color: #fff;
+}
+
+.gd .gd-cta {
+  margin-bottom: 1.75rem;
+  font: 600 clamp(2.25rem, 5vw, 4rem) / 1 var(--head);
+  letter-spacing: -0.04em;
+}
+
+.gd-close .lp-foot {
+  padding-inline: 0;
+  padding-top: 3rem;
+}
+
+.gd-close a:focus-visible {
+  outline-color: #fff;
+}
+
+@media (max-width: 600px) {
+  .gd-table table {
+    font-size: 0.9375rem;
+  }
+
+  .gd-table th,
+  .gd-table td {
+    padding: 0.8rem 0.7rem;
+  }
+}
