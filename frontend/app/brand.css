@@ -199,7 +199,7 @@ html:has(.lp) {
   font: 1rem/1.5 'Times New Roman', Times, serif;
 }
 
-.lp-sheet h4 {
+.lp .lp-sheet-title {
   margin: 0 0 0.6rem;
   font: bold 1.0625rem/1.3 'Times New Roman', Times, serif;
 }
@@ -214,4 +214,80 @@ html:has(.lp) {
 
 .lp-short {
   width: 58%;
+}
+
+/* Nav */
+.lp-nav {
+  position: fixed;
+  z-index: 50;
+  top: calc(0.9rem + env(safe-area-inset-top, 0px));
+  left: 50%;
+  translate: -50% 0;
+  width: max-content;
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+  padding: 0.4rem 0.4rem 0.4rem 0.9rem;
+  border-radius: 99px;
+  background: var(--card);
+  box-shadow: 0 8px 30px rgb(18 33 27 / 0.1);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.lp-links {
+  display: flex;
+  gap: 1.5rem;
+  margin-inline: 1rem;
+}
+
+.lp-links a:hover,
+.lp-signin:hover {
+  color: var(--green);
+}
+
+.lp-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+  padding: 2rem clamp(0.5rem, 2vw, 1.5rem) 0;
+  color: #b9c4bd;
+  font-size: 0.9375rem;
+}
+
+.lp-foot-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+}
+
+.lp-foot a:hover {
+  color: #fff;
+}
+
+@media (max-width: 900px) {
+  .lp-nav {
+    width: calc(100% - 1.5rem);
+    gap: 1rem;
+  }
+
+  .lp-links {
+    display: none;
+  }
+
+  .lp-signin {
+    margin-left: auto;
+  }
+}
+
+@media (max-width: 359px) {
+  .lp-signin {
+    display: none;
+  }
+
+  .lp-nav .lp-btn {
+    margin-left: auto;
+  }
 }

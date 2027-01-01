@@ -6,6 +6,9 @@ const nextConfig: NextConfig = {
   experimental: {
     agentFeedback: true,
   },
+  images: {
+    formats: ['image/avif', 'image/webp'],
+  },
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {
@@ -26,6 +29,16 @@ const nextConfig: NextConfig = {
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
           { key: 'Permissions-Policy', value: 'camera=(self), microphone=(), geolocation=()' },
         ],
+      },
+    ];
+  },
+  async redirects() {
+    // skipTrailingSlashRedirect is on for the Django API, so pages need their own rule.
+    return [
+      {
+        source: '/:page(about|login|privacy|register|terms|siwes-report-format|siwes-report-from-logbook)/',
+        destination: '/:page',
+        permanent: true,
       },
     ];
   },

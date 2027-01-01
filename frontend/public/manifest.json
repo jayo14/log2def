@@ -1,7 +1,7 @@
 {
-  "name": "Log2Def - SIWES Logbook to Defence Report",
+  "name": "Log2Def - SIWES Logbook to Report",
   "short_name": "Log2Def",
-  "description": "Transform daily SIWES logbook photos into institutional technical reports and defence rehearsal presentations.",
+  "description": "Turn your SIWES logbook into an editable technical report in Word and PDF.",
   "start_url": "/?source=pwa",
   "scope": "/",
   "display": "standalone",

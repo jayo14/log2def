@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { MaterialIcon } from '@/components/ui/material-icon';
+import { PAGES } from '@/lib/site';
 
 export function Navbar() {
   const { user, logout } = useAuth();
@@ -12,7 +13,7 @@ export function Navbar() {
 
   // Hide the default generic navbar on public landing, auth, dashboard, and project screens
   if (
-    pathname === '/' ||
+    Object.values(PAGES).some((page) => page.path === pathname) ||
     pathname === '/login' ||
     pathname === '/register' ||
     pathname.startsWith('/dashboard') ||

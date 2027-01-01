@@ -21,7 +21,7 @@ export function ReviewCard() {
 export function ReportSheet({ heading, text }: { heading: string; text: string }) {
   return (
     <div className="lp-sheet">
-      <h4>{heading}</h4>
+      <p className="lp-sheet-title">{heading}</p>
       <p>{text}</p>
       <span className="lp-line" />
       <span className="lp-line" />

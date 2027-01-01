@@ -1,6 +1,6 @@
 # Log2Def — SIWES Logbook-to-Defence Platform
 
-**Log2Def** is an AI-powered academic productivity platform engineered for Nigerian tertiary institution students (with initial tailoring for Lagos State University of Science and Technology — LASUSTECH). It transforms raw SIWES logbook entries, handwritten scans, photos, digital PDFs, and technical notes into a structured, editable, printable 5-chapter technical report and prepares students to defend their work.
+**Log2Def** is an AI-powered academic productivity platform engineered for Nigerian tertiary institution students (with initial tailoring for Lagos State University of Science and Technology — LASUSTECH). It transforms raw SIWES logbook entries, handwritten scans, photos, digital PDFs, and technical notes into a structured, editable, printable four-chapter technical report. Defence preparation exists behind a feature flag that is off by default.
 
 ---
 
@@ -14,14 +14,13 @@
    - Automatic heuristic extraction of chronological weekly and daily logbook entries.
    - Bulk verification workflow for factual grounding.
 
-2. **Institutional 5-Chapter Report Generation**
+2. **Four-Chapter Report Generation**
    - Built to Nigerian Industrial Training Fund (ITF) and LASUSTECH standards:
      - **Front Matter:** Cover page, Title page, Declaration, Certification (Industry Supervisor, Institutional Supervisor, HOD sign-off blocks), Dedication, Acknowledgements, Abstract, Table of Contents.
-     - **Chapter One:** Introduction (Background to SIWES, Objectives, Scope & Significance).
-     - **Chapter Two:** Organization Profile (Company overview, Organizational structure, Department of placement).
-     - **Chapter Three:** Training Activities & Technical Experience (Environment, Tools deployed, Weekly chronological summary tables, Detailed procedures, Projects).
-     - **Chapter Four:** Skills, Challenges & Solutions (Technical skills, Real workplace problems, Troubleshooting strategies, Lessons learned).
-     - **Chapter Five:** Conclusion & Recommendations (Experience summary, Objectives realization, Actionable recommendations for host firm, university, and ITF).
+     - **Chapter One:** Introduction (background, objectives, importance, scope and duration).
+     - **Chapter Two:** The organisation (history, objectives, structure, organogram).
+     - **Chapter Three:** Work done (duties, activities, skills, tools, challenges, solutions).
+     - **Chapter Four:** Summary, conclusion and recommendations.
      - **Back Matter:** References & Appendices.
    - **No-AI Development Mode:** Fully functional deterministic rule-based generator that synthesizes all real placement data without requiring an external API key.
    - **AI-Enhanced Mode:** Compatible with any OpenAI-compatible endpoint for academic prose refinement while strictly preserving factual bounds.
@@ -30,7 +29,7 @@
 3. **Authentic Academic Document Exports**
    - **DOCX Generation:** Built via `python-docx` with standard Nigerian academic binding specifications:
      - A4 Paper size (210mm x 297mm).
-     - 1.5-inch (38.1mm) left margin for physical binding; 1.0-inch top, bottom, and right margins.
+     - 2.54 cm (1 inch) margins on all sides.
      - Times New Roman 12pt, 1.5 line spacing.
      - Preliminary Roman numeral page numbering (`i, ii, iii...`) and body Arabic page numbering.
    - **PDF Generation:** Rendered via headless LibreOffice (`libreoffice --headless --convert-to pdf`) ensuring exact document pagination, table formatting, and `%PDF-` validation.
@@ -165,7 +164,7 @@ Log2Def includes automated tests covering 14 critical test suites:
 - PDF extraction with PyMuPDF
 - Image OCR & manual correction fallback flags
 - Logbook parsing and bulk verification
-- 5-chapter report generation and student edit preservation
+- four-chapter report generation and student edit preservation
 - A4 DOCX generation and validated LibreOffice PDF rendering
 - Defence question generation, mastery ratings, and session recording
 - Magic-byte spoofing rejection (blocking disguised scripts/executables)

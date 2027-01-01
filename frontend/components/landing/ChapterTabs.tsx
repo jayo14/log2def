@@ -8,7 +8,6 @@ export function ChapterTabs() {
   // Chapter three is the student's own work, so it opens first.
   const [active, setActive] = useState(2);
   const tabs = useRef<(HTMLButtonElement | null)[]>([]);
-  const chapter = CHAPTERS[active];
 
   const onKeyDown = (event: KeyboardEvent) => {
     const last = CHAPTERS.length - 1;
@@ -36,7 +35,7 @@ export function ChapterTabs() {
             type="button"
             role="tab"
             id={`chapter-tab-${i}`}
-            aria-controls="chapter-panel"
+            aria-controls={`chapter-panel-${i}`}
             aria-selected={i === active}
             aria-label={`Chapter ${item.tab}`}
             tabIndex={i === active ? 0 : -1}
@@ -46,8 +45,17 @@ export function ChapterTabs() {
           </button>
         ))}
       </div>
-      <div role="tabpanel" id="chapter-panel" aria-labelledby={`chapter-tab-${active}`} tabIndex={0}>
-        <div className="lp-swap" key={active}>
+      {/* Every chapter is rendered, so crawlers that do not run scripts can read them all. */}
+      {CHAPTERS.map((chapter, i) => (
+        <div
+          key={chapter.tab}
+          className="lp-swap"
+          role="tabpanel"
+          id={`chapter-panel-${i}`}
+          aria-labelledby={`chapter-tab-${i}`}
+          tabIndex={0}
+          hidden={i !== active}
+        >
           <h3>{chapter.title}</h3>
           <ul>
             {chapter.sections.map((section) => (
@@ -56,7 +64,7 @@ export function ChapterTabs() {
           </ul>
           <ReportSheet {...chapter.sample} />
         </div>
-      </div>
+      ))}
       <small>Illustrative example</small>
     </div>
   );
