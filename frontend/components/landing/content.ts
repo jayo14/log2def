@@ -74,7 +74,7 @@ export const FAQS = [
   },
   {
     q: 'Will it match my school’s format?',
-    a: 'Every report uses one four-chapter SIWES layout: A4, Times New Roman 12pt and 1.5 line spacing. It was first built for LASUSTECH, so the title page carries that logo. At another school, replace the logo and adjust the layout in the Word file.',
+    a: 'Every report uses one four-chapter SIWES layout: A4, Times New Roman 12pt and 1.5 line spacing. The title page carries your school’s name. Only the LASUSTECH logo is built in, so at another school, add your logo and adjust the layout in the Word file.',
   },
   {
     q: 'When do I pay?',
